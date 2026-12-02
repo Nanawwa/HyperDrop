@@ -4,7 +4,7 @@
 
 # HyperDrop
 
-**为 HyperOS 设备提供系统级 MOONDROP 水月雨耳机控制**
+**为 HyperOS 设备提供系统级 MOONDROP 水月雨 + OPPO 耳机控制**
 
 [![Platform](https://img.shields.io/badge/Platform-Android-green?style=flat-square&logo=android)](https://android.com)
 [![LSPosed](https://img.shields.io/badge/Framework-LSPosed-blueviolet?style=flat-square)](https://github.com/LSPosed/LSPosed)
@@ -15,21 +15,51 @@
 
 </div>
 
-为小米 HyperOS 设备提供系统级 **MOONDROP 水月雨系列耳机** 控制的 Xposed 模块；内置 **45 款机型**素材与适配档案，其中 **PUDDING / MD-TWS-056 与 MIRAGE 已经实机验证**，其余机型按协议推断适配。
+为小米 HyperOS 设备提供系统级耳机控制的 Xposed 模块，一个模块同时驱动两个生态：
+
+- **MOONDROP / 水月雨** —— 内置 **45 款机型**档案，走高通 **GAIA** 协议（RFCOMM/SPP 或 BLE GATT）。
+- **OPPO / OnePlus / realme Enco** —— 走 **OPOv1** 私有协议（RFCOMM）。
+
+两个协议族在传输层之上完全隔离：会话按设备档案的 `vendor` 选一套编解码器，而 UI、超级岛和系统集成读取同一份状态模型，所以两家耳机在系统里的表现一致。
+
+### 双协议架构
+
+```
+                    ┌──────────────────────────────┐
+   HyperOS 系统集成  │  超级岛 / 融合设备中心 / 设置页  │
+                    └──────────────┬───────────────┘
+                                   │ 统一状态模型（电量 / ANC / 编码…）
+                    ┌──────────────▼───────────────┐
+                    │        DeviceSession         │
+                    │  vendor 分流 + 重连 + 让出控制  │
+                    └───────┬──────────────┬───────┘
+              GAIA 编解码    │              │   OPOv1 编解码
+                    ┌───────▼──────┐ ┌─────▼────────┐
+                    │ GaiaCommand  │ │ OppoPackets  │
+                    │ Table        │ │ OppoFramer   │
+                    └───────┬──────┘ └─────┬────────┘
+                    ┌───────▼──────────────▼───────┐
+                    │      PodTransportLink        │
+                    │  RFCOMM (SPP)  │  GATT (LE)  │
+                    └──────────────────────────────┘
+```
+
+**传输层**按档案声明的顺序尝试，全部失败后回落 SPP。一次连接只用一个 `PodTransportLink` 实例，断开即废弃。
 
 ### 耳机功能
 
 > 具体显示的控制项以当前机型的适配能力为准；未验证机型仅显示其支持的保守能力。
 
-- **降噪控制** — 支持关闭 / 通透 / 基础降噪 / 自适应降噪 / 抗风噪。
-- **三路电量** — 直接读取左耳、右耳和充电盒的 GAIA 电量。
+- **降噪控制** — 支持关闭 / 通透 / 基础降噪 / 自适应降噪 / 抗风噪（按机型能力显示）。
+- **三路电量** — 直接读取左耳、右耳和充电盒的电量；头戴式机型只有单路电量。
 - **耳机端模式同步** — 耳机长按切换 ANC 后，通过主动回报或状态轮询同步模式，并一并刷新三路电量。
-- **增益控制** — 支持低 / 中 / 高三档输出增益。
-- **指示灯控制** — 支持耳机指示灯开关。
+- **增益控制** — 支持低 / 中 / 高三档输出增益（MOONDROP）。
+- **指示灯控制** — 支持耳机指示灯开关（MOONDROP）。
 - **提示音** — 支持提示音开关与音量调节（松手后上报，右侧显示百分比）。
 - **LHDC** — 支持 LHDC 编码开关（开启时可能短暂断开并自动重连）。
 - **双设备连接** — 支持双设备连接开关；与 LHDC 互斥，切换时会弹出确认提示。
 - **状态刷新** — 控制页右上角刷新按钮，立即向设备查询并回显真实状态。
+- **OPPO 专属** — 游戏模式（低延迟）、Hi-Res、空间音频、透明度人声增强。
 
 ### HyperOS 集成
 
@@ -46,11 +76,30 @@
 - **适配情况页** — 在设置中查看全部已适配机型，按「实机验证」和「协议推断」分组。
 - **多语言** — 支持繁體中文、简体中文、English 和跟随系统；首次安装默认跟随系统，未命中受支持语言时回退 English。
 
-### 设备支持与协议
+### 设备支持
 
-HyperDrop 直接通过 Classic Bluetooth RFCOMM / SPP 与耳机通信，并使用 Qualcomm GAIA v4 控制受支持的 MOONDROP 耳机；不依赖水月雨官方 App 常驻。已适配机型见设置中的「设备适配情况」页面；协议、命令、电量解析和 HyperOS 映射见 [PUDDING_ADAPTATION.md](PUDDING_ADAPTATION.md)。
+**MOONDROP（45 款）**：其中 **17 款实机验证**，其余按协议推断。最新加入实机验证的是 **羽翼 EDGE 2（MD-HP-033）**：
 
-其中 PUDDING / MD-TWS-056 与 MIRAGE 为实机验证；其余机型依据 miuixmoondrop 的适配资料按协议推断，命令与状态回显未逐台真机确认。
+| 项 | EDGE 2 实测结论 |
+|---|---|
+| 形态 | 头戴式耳机，**不是 TWS**；只有一路电量，无充电盒 |
+| 传输 | Classic **RFCOMM / SPP** channel 1（**没有** GAIA BLE service） |
+| 芯片 | Bluetrum BT8931H + 高通 GAIA v3 |
+| 降噪 | **ANC_V2**，模式字节 0 关 / 1 基础 / 2 通透 / 3 抗风 / 4 自适应 |
+| 充电状态 | **蓝牙不上报**，官方 App 也不显示 |
+| 编码 | LDAC 可用；LHDC 报 0（规格书称支持，待确认）；LC3 无 |
+| 提示音 / 双连 | 支持 |
+
+> EDGE 2 的固件对任意 0–5 的值都回读成功，所以"能读回"不等于"该模式存在"；模块只暴露实测存在的四档。
+
+**OPPO / OnePlus / realme**：按零售产品线名称识别（Enco Air/Free/X/Clip、OnePlus Buds/Nord、realme Buds/TechLife），连上后可用产品 ID 进一步确认机型。OPPO 侧能力以保守集为起点，由设备回报逐步开放。
+
+### 协议
+
+HyperDrop 直接通过 Classic Bluetooth RFCOMM / SPP 或 BLE GATT 与耳机通信，不依赖官方 App 常驻。
+
+- MOONDROP 使用 Qualcomm **GAIA v3/v4**；协议、命令、电量解析和 HyperOS 映射见 [PUDDING_ADAPTATION.md](PUDDING_ADAPTATION.md) 与 [docs/](docs/)。
+- OPPO 使用 **OPOv1**；帧格式与命令表见 `app/src/main/java/cythen/hyperdrop/pods/oppo/`。
 
 ### 系统要求
 
@@ -62,7 +111,7 @@ HyperDrop 直接通过 Classic Bluetooth RFCOMM / SPP 与耳机通信，并使�
 1. 安装 APK。
 2. 在 LSPosed 中启用模块并勾选推荐作用域。
 3. 重启所需作用域或直接重启手机。
-4. 通过蓝牙连接受支持的 MOONDROP 耳机（45 款内置机型，其中 PUDDING / MD-TWS-056 与 MIRAGE 已实机验证）。
+4. 通过蓝牙连接受支持的耳机 —— 设备列表会标注该设备走 `MOONDROP · GAIA` 还是 `OPPO · OPOv1`。
 
 ### 与官方 App 共存
 
@@ -77,11 +126,12 @@ HyperDrop 直接通过 Classic Bluetooth RFCOMM / SPP 与耳机通信，并使�
 ### 致谢
 
 - [HyperPods](https://github.com/Art-Chen/HyperPods) — 原始项目基础。
-- [OppoPods](https://github.com/1812z/OppoPods) — HyperOS 耳机集成与实现参考。
+- [OppoPods](https://github.com/1812z/OppoPods) — OPOv1 协议栈、HyperOS 耳机集成与实现参考；`pods/oppo/` 由其 GPL-3.0 代码移植而来。
 - [HyperOriG](https://github.com/KiriChen-Wind/HyperOriG) — HyperOS 多进程接入、Focus Island 与设备卡路线参考。
 - [PuddingPods](https://github.com/lingbai-rong/PuddingPods) — 本项目基础。
 - [Miuix](https://github.com/YuKongA/miuix) — HyperOS 风格 Compose UI 组件。
 - [MiuixMoondrop](https://github.com/huime180/MiuixMoondrop) — 多设备适配资料、能力定义与互斥逻辑参考。
+- [Edge2Pods](https://github.com/Konakonai/Edge2Pods) — 羽翼 EDGE 2 真机协议实测（MIT），EDGE 2 档案依据其数据。
 
 ### 支持
 

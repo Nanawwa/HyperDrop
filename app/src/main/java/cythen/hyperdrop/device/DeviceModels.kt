@@ -24,6 +24,7 @@ data class DeviceProfileSpec(
     override val transports: List<PodTransport>,
     override val capabilityProfile: CapabilityProfile,
     override val controlProfile: ControlProfile,
+    override val vendor: PodVendor = PodVendor.MOONDROP,
 ) : DeviceProfile {
     override fun matches(name: String?): Boolean = DeviceModels.nameMatches(name, aliases)
 }
@@ -91,6 +92,30 @@ object DeviceModels {
         NoiseControlMode.NOISE_CANCELLATION to 2,
         NoiseControlMode.TRANSPARENCY to 4,
         NoiseControlMode.NOISE_CANCELLATION_SMART to 3,
+    )
+
+    /**
+     * MOONDROP EDGE 2 (羽翼2, MD-HP-033) — ANC_V2 identity mapping.
+     *
+     * Real-device capture (Edge2Pods, firmware 1.2.5) reports feature `ANC_V2 0x20` and a
+     * plain 0..4 mode byte on `00 1D 40 03` / `00 1D 40 04 <mode>`:
+     *   0 off / 1 basic NC / 2 transparency / 3 anti-wind / 4 adaptive (adaptive is what
+     *   tapping "noise cancellation" selects).
+     *
+     * This is NOT the AudioCuration `[1,2,4,3]` family used by Golden Ages / Space Travel 2,
+     * and it is not EDGE 1's three-state AudioCuration mapping either — the two models ship
+     * different ANC stacks despite sharing a name prefix.
+     *
+     * The firmware stores and reads back any value 0..5, so a successful readback is not
+     * evidence that a mode exists; only these four flavours are real. Value 5 (Live) is
+     * never used.
+     */
+    private val edge2Pairs = listOf(
+        NoiseControlMode.OFF to 0,
+        NoiseControlMode.NOISE_CANCELLATION to 1,
+        NoiseControlMode.TRANSPARENCY to 2,
+        NoiseControlMode.NOISE_CANCELLATION_SMART to 3,
+        NoiseControlMode.ADAPTIVE to 4,
     )
 
     private val gainIdentity = intArrayOf(0, 1, 2)
@@ -342,7 +367,31 @@ object DeviceModels {
         inferred("alice", "MOONDROP Alice", listOf("alice"), "moondrop_alice"),
         inferred("moondrop_dots", "MOONDROP Dots", listOf("MOONDROP Dots"), "moondrop_dots"),
         inferred("edge", "MOONDROP EDGE", listOf("edge"), "moondrop_edge", pairs = ac3Pairs, gain = gainIdentity, batteryForm = BatteryForm.SINGLE_DEVICE),
-        inferred("edge2", "MOONDROP EDGE 2", listOf("edge2", "edgeii"), "moondrop_edge_2", pairs = ac3Pairs, gain = gainIdentity, batteryForm = BatteryForm.SINGLE_DEVICE),
+        // EDGE 2 (羽翼2) — real-device protocol (Edge2Pods, fw 1.2.5, verified): Bluetrum
+        // BT8931H speaking GAIA v3 over Classic RFCOMM/SPP channel 1 (there is NO GAIA BLE
+        // service on this model). See [edge2Pairs] for the ANC_V2 identity table.
+        //
+        // It is an over-ear headphone (MD-HP-033), not a TWS pair: one battery cell, no
+        // case, and no charging state over Bluetooth at all — the official app shows none
+        // either, so the UI must not render a charging flag for it.
+        //
+        // Declared capabilities come from the reported feature list: VOICE 14 → prompt tone
+        // and volume; ONEBRINGTWO 20 → dual connection; CODEC_TYPE 16 → codec control;
+        // LIGHT_SENSOR 17 → wear detection. Feature 18 (spatial) and 19 (LED) are NOT
+        // advertised and those commands do not answer.
+        //
+        // Gain is deliberately left undeclared: DAC_GAIN 15 answers a single byte and the
+        // low/mid/high ordering has never been measured, so an identity map would be a
+        // guess. The capability probe opens it if the device proves it at runtime.
+        inferred(
+            "edge2", "MOONDROP EDGE 2", listOf("edge2", "edgeii", "羽翼edge2"), "moondrop_edge_2",
+            pairs = edge2Pairs,
+            path = AncPathKind.ANC_V2,
+            promptTone = true,
+            dualConnection = true,
+            batteryForm = BatteryForm.SINGLE_DEVICE,
+            verified = true,
+        ),
         inferred("moondrop_evo_2", "Moondrop EVO 2", listOf("Moondrop EVO 2"), "moondrop_evo_2"),
         // MoonEar real-device verified: AudioCuration 4-gang [1,2,4,3]/[0,1,2,3] including
         // a wind-noise level (ac4Pairs), reversed gain, no LED. Both 梦回 (Golden Ages)

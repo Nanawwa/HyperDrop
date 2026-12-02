@@ -92,9 +92,10 @@ class DeviceCapabilitiesTest {
         assertEquals("fallback", DeviceModels.match("MOONDROP something new")?.id)
         // Non-MOONDROP name is not a supported device.
         assertNull(DeviceModels.match("Some random headphones"))
-        // 16 verified = 6 MoonEar + MIRAGE + 7 Pill family + ZZZ-ANGELS-OWS + Robin.
-        // Space Travel 2 Ultra stays inferred: no published control commands.
-        assertEquals(16, DeviceModels.models.count { it.verified })
+        // 17 verified = 6 MoonEar + MIRAGE + 7 Pill family + ZZZ-ANGELS-OWS + Robin
+        // + EDGE 2 (Edge2Pods real-device capture). Space Travel 2 Ultra stays inferred:
+        // no published control commands.
+        assertEquals(17, DeviceModels.models.count { it.verified })
         listOf("golden_ages", "golden_ages_2", "space_travel_2",
             "moondrop_u_c_t_s", "me_163_komet_moca", "pudding", "mirage",
             "pills", "laplace_oba", "pandaer_open_air_pill",
@@ -195,9 +196,11 @@ class DeviceCapabilitiesTest {
     }
 
     @Test
-    fun `model catalogue has 45 unique image keys with sixteen verified`() {
+    fun `model catalogue has 45 unique image keys with seventeen verified`() {
         assertEquals(45, DeviceModels.models.size)
-        assertEquals(16, DeviceModels.models.count { it.verified })
+        // 17 verified = 6 MoonEar + MIRAGE + 7 Pill family + ZZZ-ANGELS-OWS + Robin + EDGE 2
+        // (EDGE 2 added from Edge2Pods real-device capture, fw 1.2.5).
+        assertEquals(17, DeviceModels.models.count { it.verified })
         val keys = DeviceModels.models.map { it.imageKey }
         assertEquals("imageKey must be unique", keys.size, keys.toSet().size)
         // Every imageKey except the deliberate fallback resolves to a bundled set.
@@ -790,5 +793,69 @@ class DeviceCapabilitiesTest {
         } finally {
             DeviceRegistry.clearObservedFeatures(name)
         }
+    }
+
+    // ---- MOONDROP EDGE 2 (羽翼2) real-device protocol -------------------------------
+
+    /**
+     * EDGE 2 is an over-ear headphone (MD-HP-033) that speaks GAIA v3 over Classic RFCOMM
+     * channel 1 — verified on hardware (Edge2Pods, fw 1.2.5). It is NOT the AudioCuration
+     * `[1,2,4,3]` family used by Golden Ages / Space Travel 2, and it is NOT EDGE 1's
+     * three-state mapping either, despite the shared name prefix.
+     *
+     * These assertions pin the wire table that a wrong profile would silently corrupt:
+     * ANC_V2 mode byte 0 off / 1 basic / 2 transparency / 3 anti-wind / 4 adaptive.
+     */
+    @Test
+    fun `edge 2 declares ANC V2 identity mapping with four real modes`() {
+        val profile = DeviceRegistry.profileById("edge2")
+        assertEquals("edge2", profile.id)
+        assertEquals(AncPathKind.ANC_V2, profile.controlProfile.ancPath)
+
+        // UI status 1 = OFF, 2 = ANC, 3 = TRANSPARENCY, 4 = ADAPTIVE, 5 = WIND.
+        val setMap = profile.controlProfile.ancSetMap
+        assertEquals(0, setMap[1])   // OFF
+        assertEquals(1, setMap[2])   // basic noise cancellation
+        assertEquals(2, setMap[3])   // transparency
+        assertEquals(4, setMap[4])   // adaptive (what tapping "NC" selects)
+        assertEquals(3, setMap[5])   // anti-wind
+
+        // The device stores/reads 0..5, but only these four flavours are real.
+        val flavours = profile.capabilities.ancModes.map { it.mode }.toSet()
+        assertEquals(
+            setOf(
+                NoiseControlMode.NOISE_CANCELLATION,
+                NoiseControlMode.ADAPTIVE,
+                NoiseControlMode.NOISE_CANCELLATION_SMART,
+            ),
+            flavours,
+        )
+    }
+
+    @Test
+    fun `edge 2 is a headphone with one battery cell and no charging state`() {
+        val caps = DeviceRegistry.profileById("edge2").capabilities
+        // MD-HP-033 is over-ear: one cell, no case, and no charging flag over Bluetooth.
+        assertEquals(BatteryForm.SINGLE_DEVICE, caps.batteryForm)
+        // Features the firmware actually advertises (VOICE 14, ONEBRINGTWO 20).
+        assertTrue(caps.promptToneSupported)
+        assertTrue(caps.promptVolumeSupported)
+        assertTrue(caps.dualConnectionSupported)
+        // Feature 18 (spatial) and 19 (LED) are not advertised and do not answer.
+        assertFalse(caps.spatialAudioSupported)
+        assertFalse(caps.ledSupported)
+        // DAC_GAIN order was never measured, so no gain archive is declared.
+        assertFalse(caps.gainSupported)
+    }
+
+    @Test
+    fun `edge 2 name variants all resolve to the edge 2 profile`() {
+        // The earbud reports "MOONDROP EDGE 2" (with a space) via GET_VARIANT; users also
+        // see "MOONDROP EDGE2" and the Chinese product name.
+        listOf("MOONDROP EDGE 2", "MOONDROP EDGE2", "EDGE 2", "羽翼 EDGE2", "EDGE II").forEach { name ->
+            assertEquals(name, "edge2", DeviceModels.match(name)?.id)
+        }
+        // The shorter "edge" alias must not shadow it.
+        assertEquals("edge", DeviceModels.match("MOONDROP EDGE")?.id)
     }
 }

@@ -5,7 +5,6 @@ import android.app.StatusBarManager
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
-import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -28,6 +27,7 @@ import cythen.hyperdrop.device.DeviceRegistry
 import cythen.hyperdrop.device.FeatureGate
 import cythen.hyperdrop.device.FeatureRegistration
 import cythen.hyperdrop.device.FeatureSnapshot
+import cythen.hyperdrop.device.PodVendor
 import cythen.hyperdrop.device.putFeatureSnapshot
 import cythen.hyperdrop.device.putObservedFeatures
 import cythen.hyperdrop.device.protocol.GaiaCommandTable
@@ -41,6 +41,12 @@ import cythen.hyperdrop.device.protocol.QtilFeature
 import cythen.hyperdrop.device.protocol.RuntimeAncCommandTable
 import cythen.hyperdrop.pods.gaia.GaiaHandshake
 import cythen.hyperdrop.pods.gaia.GaiaHandshakeRunner
+import cythen.hyperdrop.pods.oppo.OppoCommandTable
+import cythen.hyperdrop.pods.oppo.OppoPacketFramer
+import cythen.hyperdrop.pods.oppo.OppoReport
+import cythen.hyperdrop.pods.oppo.OppoReportParser
+import cythen.hyperdrop.pods.transport.PodTransportFactory
+import cythen.hyperdrop.pods.transport.PodTransportLink
 import cythen.hyperdrop.utils.MediaControl
 import cythen.hyperdrop.utils.SystemApisUtils
 import cythen.hyperdrop.utils.SystemApisUtils.setIconVisibility
@@ -75,6 +81,9 @@ private const val QUICK_RECONNECT_ATTEMPTS = 2
 // silent, the level query goes out with the model table's default battery ids instead.
 private const val BATTERY_IDS_WAIT_MS = 2_000L
 private const val DEFAULT_GAIN_LEVEL = 1 // medium (UI low/medium/high = 0/1/2)
+// OPPO firmware drops commands that arrive back-to-back; the official client spaces its
+// opening burst out, and so does the OPOv1 sequence below.
+private const val OPPO_COMMAND_SPACING_MS = 60L
 
 /** UI/system write actions that must not reach the earbuds while control is yielded. */
 private val YIELD_BLOCKED_ACTIONS = setOf(
@@ -105,7 +114,14 @@ class DeviceSession {
     }
 
     // Basic Objects
-    private var socket: BluetoothSocket? = null
+    /**
+     * The live byte link to the earbud, whichever transport won (SPP or GATT). Null means
+     * "not connected"; every reconnect opens a fresh instance because a link is single-use.
+     */
+    private var link: PodTransportLink? = null
+    /** Label of the transport that last answered ("RFCOMM" / "GATT"), for logs and the debug page. */
+    @Volatile
+    private var activeTransport: String? = null
     private var mContext: Context? = null
     lateinit var mDevice: BluetoothDevice
     private lateinit var mPrefs: SharedPreferences
@@ -189,6 +205,17 @@ class DeviceSession {
     private val reconnectAttempts = AtomicInteger(0)
     private var reconnectPending = false
     private val decoder = GaiaTransport.StreamDecoder()
+    /** OPPO-side framer; only fed when the active profile's vendor is [PodVendor.OPPO]. */
+    private val oppoFramer = OppoPacketFramer()
+
+    /**
+     * Vendor of the session's current earbud. Set on connect from the profile and read by
+     * the reader loop and every command path, so one session never mixes GAIA and OPOv1
+     * bytes even if the user swaps earbuds without restarting the process.
+     */
+    @Volatile
+    private var vendor: PodVendor = PodVendor.MOONDROP
+
     /**
      * Protocol version of the frames commands are sent in: the version negotiated in the
      * opening sequence once it completed (the official sender does the same), v4 before
@@ -492,16 +519,16 @@ class DeviceSession {
             transparencyVocalEnhancement = currentTransparencyVocalEnhancement,
             address = if (::mDevice.isInitialized) mDevice.address else null,
             deviceName = if (::mDevice.isInitialized) mDevice.name ?: cachedDeviceName else cachedDeviceName.takeIf { it.isNotEmpty() },
-            connected = isConnected && socket != null,
+            connected = isConnected && link != null,
             connecting = connectionJob?.isActive == true,
             reconnectPending = reconnectPending,
         )
     }
 
     private fun currentConnectionState(): String = when {
-        isConnected && socket != null && ::currentBatteryParams.isInitialized -> "connected"
+        isConnected && link != null && ::currentBatteryParams.isInitialized -> "connected"
         connectionJob?.isActive == true || reconnectPending -> "connecting"
-        isConnected && socket != null -> "connecting"
+        isConnected && link != null -> "connecting"
         else -> "disconnected"
     }
 
@@ -681,20 +708,41 @@ class DeviceSession {
     }
 
     /**
-     * The official client opens an insecure RFCOMM socket (ConnectionThread.createSocket).
-     * The secure variant stays as a fallback for earbuds whose SPP channel insists on it.
+     * Opens the link this model declares, trying each declared transport in order and
+     * falling back to SPP when a BLE-declared model cannot reach GATT.
+     *
+     * The winning transport is remembered in [activeTransport] so a "declared BLE, actually
+     * SPP" mismatch is visible in the log instead of silently degrading.
      */
-    private fun openRfcommSocket(device: BluetoothDevice): BluetoothSocket {
-        val uuid = UUID.fromString(commandTable().sppUuid)
-        val insecure = device.createInsecureRfcommSocketToServiceRecord(uuid)
-        try {
-            insecure.connect()
-            return insecure
-        } catch (insecureFailure: IOException) {
-            runCatching { insecure.close() }
-            Log.d(TAG, "insecure RFCOMM socket failed (${insecureFailure.message.orEmpty()}), retrying secure")
+    private fun openTransport(device: BluetoothDevice, context: Context): PodTransportLink {
+        val profile = DeviceRegistry.profileFor(cachedDeviceName)
+        val candidates = PodTransportFactory.candidates(
+            context = context,
+            device = device,
+            declared = profile.transports,
+            sppUuid = UUID.fromString(commandTable().sppUuid),
+        )
+        val (opened, winner) = PodTransportFactory.openFirstWorking(candidates) { label, error ->
+            if (error == null) {
+                Log.d(TAG, "transport $label connected")
+            } else {
+                Log.d(TAG, "transport $label failed: ${error.message.orEmpty()}")
+            }
         }
-        return device.createRfcommSocketToServiceRecord(uuid).also { it.connect() }
+        activeTransport = winner.label
+        val declared = profile.transports.joinToString(",") { it.name }
+        RfcommLog.i(mContext, TAG) {
+            "transport=${winner.label} declared=$declared model=${profile.id} " +
+                "endpoint=${opened.endpointDescription}"
+        }
+        if (profile.transports.none { it == winner.transport }) {
+            RfcommLog.w(mContext, TAG) {
+                "transport mismatch: model=${profile.id} declares $declared but ${
+                    winner.label
+                } answered — profile should be corrected"
+            }
+        }
+        return opened
     }
 
     /** True while this session holds [device] as its earbud, connected or reconnecting. */
@@ -734,6 +782,11 @@ class DeviceSession {
         // and is passed from Dart back into native. GAIA-over-BLE is not implemented in this
         // build, so the actual link is always SPP; log the detected local type for accuracy.
         val profile = DeviceRegistry.profileFor(cachedDeviceName)
+        // The wire protocol is chosen once per connection from the profile, never sniffed:
+        // a GAIA frame and an OPOv1 frame can both start with a plausible header.
+        vendor = profile.vendor
+        oppoFramer.reset()
+        decoder.reset()
         val localTransport = when (device.type) {
             android.bluetooth.BluetoothDevice.DEVICE_TYPE_LE -> "LOW_ENERGY"
             android.bluetooth.BluetoothDevice.DEVICE_TYPE_DUAL -> "DUAL"
@@ -744,8 +797,8 @@ class DeviceSession {
             TAG,
             "identify: name='$cachedDeviceName' address=${device.address} " +
                 "bluetoothType=${device.type}($localTransport) " +
-                "model=${profile.id} verified=${profile.verified} " +
-                "officialTransport=$localTransport link=CLASSIC (GAIA over BLE not implemented)",
+                "model=${profile.id} vendor=${profile.vendor} verified=${profile.verified} " +
+                "declaredTransports=${profile.transports.joinToString(",") { it.name }}",
         )
 
         if (!receiverRegistered) {
@@ -952,36 +1005,40 @@ class DeviceSession {
             if (initialDelayMs > 0) delay(initialDelayMs)
             if (!isConnected || !::mDevice.isInitialized) return@launch
             if (yielded) {
-                Log.d(TAG, "RFCOMM connect skipped while yielded")
+                Log.d(TAG, "connect skipped while yielded")
                 return@launch
             }
             closeSocketOnly()
             try {
                 val connectStartedAtMs = SystemClock.elapsedRealtime()
-                val newSocket = openRfcommSocket(mDevice)
+                val context = mContext ?: run {
+                    Log.d(TAG, "connect aborted: no context")
+                    return@launch
+                }
+                val newLink = openTransport(mDevice, context)
                 // A yield may have landed while connect() was blocking (cancellation
-                // does not interrupt the blocking call). Never keep a socket the
+                // does not interrupt the blocking call). Never keep a link the
                 // official app is trying to own, and never start a reader after
                 // closeSocketOnly() ran in yieldControl().
                 if (yielded) {
-                    runCatching { newSocket.close() }
-                    Log.d(TAG, "RFCOMM socket released: yielded during connect")
+                    runCatching { newLink.close() }
+                    Log.d(TAG, "transport released: yielded during connect")
                     return@launch
                 }
-                socket = newSocket
+                link = newLink
                 reconnectAttempts.set(0)
                 reconnectPending = false
                 Log.d(TAG) {
-                    "RFCOMM connected! uuid=${commandTable().sppUuid} " +
+                    "transport connected! ${newLink.label} " +
                         "in ${SystemClock.elapsedRealtime() - connectStartedAtMs}ms"
                 }
                 RfcommLog.i(mContext, TAG) {
-                    "connected uuid=${commandTable().sppUuid} " +
+                    "connected ${newLink.label} endpoint=${newLink.endpointDescription} " +
                         "in ${SystemClock.elapsedRealtime() - connectStartedAtMs}ms"
                 }
                 changeUIConnectionState("connecting")
 
-                startPacketReader(newSocket.inputStream)
+                startPacketReader(newLink)
 
                 // The transport is up. The UI is told at once, as before at the end of the
                 // fixed burst; the official app likewise knows a device from its Bluetooth
@@ -999,9 +1056,15 @@ class DeviceSession {
                 // Every connection negotiates again and reads the feature list afresh
                 // (official: VendorHandler.start -> fetchFeatures on each connect).
                 batteryIds = null
-                val inbox = Channel<GaiaPacket>(Channel.UNLIMITED)
-                handshakeInbox = inbox
-                runOpeningSequence(inbox)
+                if (vendor == PodVendor.OPPO) {
+                    // OPOv1 has no feature negotiation: the bud is ready as soon as the
+                    // socket is up, so the opening burst is a fixed query set.
+                    runOppoOpeningSequence()
+                } else {
+                    val inbox = Channel<GaiaPacket>(Channel.UNLIMITED)
+                    handshakeInbox = inbox
+                    runOpeningSequence(inbox)
+                }
             } catch (e: IOException) {
                 Log.e(TAG, "RFCOMM connect failed", e)
                 changeUIConnectionState("error")
@@ -1128,7 +1191,7 @@ class DeviceSession {
     }
 
     private fun reconnectNowForRequest(reason: String) {
-        if (socket != null && !reconnectPending) return
+        if (link != null && !reconnectPending) return
         scheduleReconnect(reason, immediate = true)
     }
 
@@ -1138,24 +1201,30 @@ class DeviceSession {
         decoder.reset()
         handshakeInbox = null
         try {
-            socket?.close()
+            link?.close()
         } catch (_: IOException) {}
-        socket = null
+        link = null
     }
 
-    private fun startPacketReader(inputStream: InputStream) {
+    private fun startPacketReader(source: PodTransportLink) {
         readerJob?.cancel()
         readerJob = CoroutineScope(Dispatchers.IO).launch {
             val buffer = ByteArray(1024)
             try {
                 while (isConnected) {
-                    val bytesRead = inputStream.read(buffer)
+                    val bytesRead = source.read(buffer)
                     if (bytesRead > 0) {
                         val chunk = buffer.copyOfRange(0, bytesRead)
-                        RfcommLog.d(mContext, "RFCOMM/RX") { chunk.toHexString(HexFormat.UpperCase) }
-                        decoder.feed(chunk).forEach(::handleGaiaPayload)
+                        RfcommLog.d(mContext, "${source.label}/RX") {
+                            chunk.toHexString(HexFormat.UpperCase)
+                        }
+                        if (vendor == PodVendor.OPPO) {
+                            oppoFramer.append(chunk).forEach(::handleOppoPacket)
+                        } else {
+                            decoder.feed(chunk).forEach(::handleGaiaPayload)
+                        }
                     } else if (bytesRead == -1) {
-                        Log.d(TAG, "RFCOMM stream ended")
+                        Log.d(TAG, "${source.label} stream ended")
                         RfcommLog.w(mContext, TAG, "stream ended")
                         scheduleReconnect("stream ended")
                         break
@@ -1163,7 +1232,7 @@ class DeviceSession {
                 }
             } catch (e: IOException) {
                 if (isConnected) {
-                    Log.e(TAG, "RFCOMM read error", e)
+                    Log.e(TAG, "${source.label} read error", e)
                     RfcommLog.e(mContext, TAG, "read error: ${e.message.orEmpty()}")
                     scheduleReconnect("read error")
                 }
@@ -1172,6 +1241,107 @@ class DeviceSession {
     }
 
     @OptIn(ExperimentalStdlibApi::class)
+    /**
+     * Applies one decoded OPOv1 packet to the shared session state.
+     *
+     * The OPPO side has no feature negotiation and no per-model command table: the bud
+     * answers a fixed query set, and every answer updates the same fields the GAIA path
+     * writes. That is why the UI, the island and the system integration need no vendor
+     * branch — only this function does.
+     */
+    private fun handleOppoPacket(packet: ByteArray) {
+        RfcommLog.d(mContext, "OPPO/FRAME") { packet.toHexString(HexFormat.UpperCase) }
+        when (val report = OppoReportParser.parse(packet)) {
+            is OppoReport.Battery -> {
+                // A reply that omits a component must not zero it: the bud reports each
+                // cell independently and the case is often missing while the buds are worn.
+                val current = if (::currentBatteryParams.isInitialized) {
+                    currentBatteryParams
+                } else {
+                    BatteryParams()
+                }
+                currentBatteryParams = BatteryParams(
+                    left = report.left?.toPodParams() ?: current.left,
+                    right = report.right?.toPodParams() ?: current.right,
+                    case = report.case?.toPodParams() ?: current.case,
+                )
+                changeUIBatteryStatus(currentBatteryParams)
+            }
+
+            is OppoReport.Anc -> {
+                val uiStatus = report.mode.toUiStatus()
+                currentAnc = uiStatus
+                changeUIAncStatus(uiStatus)
+            }
+
+            is OppoReport.ProductId -> {
+                RfcommLog.i(mContext, TAG) { "OPPO product id=${report.value}" }
+            }
+
+            is OppoReport.SpatialAudio -> {
+                currentSpatialAudioMode = report.mode
+            }
+
+            is OppoReport.Feature -> {
+                when (report.featureId) {
+                    OppoCommandTable.FEATURE_GAME_MODE_MAIN -> {
+                        // Game mode is OPPO-only; the shared UI reads it through the same
+                        // broadcast the MOONDROP side uses for its low-latency switch.
+                        sendExternalPodsStatusBroadcast(
+                            OppoPodsAction.ACTION_PODS_GAME_MODE_CHANGED,
+                        ) {
+                            putExtra("enabled", report.enabled)
+                        }
+                    }
+                    OppoCommandTable.FEATURE_HI_RES -> {
+                        sendExternalPodsStatusBroadcast(OppoPodsAction.ACTION_PODS_HI_RES_CHANGED) {
+                            putExtra("enabled", report.enabled)
+                        }
+                    }
+                    OppoCommandTable.FEATURE_DUAL_CONNECTION -> {
+                        sendExternalPodsStatusBroadcast(
+                            OppoPodsAction.ACTION_DUAL_CONNECTION_CHANGED,
+                        ) {
+                            putExtra("enabled", report.enabled)
+                        }
+                    }
+                }
+            }
+
+            is OppoReport.Ignored -> {
+                Log.v(TAG, "OPPO frame ignored cmd=0x%04X".format(report.command))
+            }
+            null -> Log.v(TAG, "OPPO frame unparsed")
+        }
+    }
+
+    /**
+     * OPPO's opening burst: a fixed query set, no negotiation.
+     *
+     * Order matters only in that the batch query is sent first — it is what wakes a bud
+     * that went to sleep in the case. The small spacing mirrors the official client, whose
+     * firmware drops commands that arrive back-to-back.
+     */
+    private suspend fun runOppoOpeningSequence() {
+        delay(OPPO_COMMAND_SPACING_MS)
+        sendPacketSafe(OppoCommandTable.queryProductId)
+        delay(OPPO_COMMAND_SPACING_MS)
+        sendPacketSafe(OppoCommandTable.queryStatus)
+        delay(OPPO_COMMAND_SPACING_MS)
+        sendPacketSafe(OppoCommandTable.queryBattery)
+        delay(OPPO_COMMAND_SPACING_MS)
+        sendPacketSafe(OppoCommandTable.queryAnc)
+        delay(OPPO_COMMAND_SPACING_MS)
+        sendPacketSafe(OppoCommandTable.queryNotificationSupport)
+    }
+
+    private fun OppoReport.Cell.toPodParams(): PodParams = PodParams(
+        battery = level,
+        isCharging = charging,
+        isConnected = true,
+        rawStatus = if (charging) 1 else 0,
+    )
+
     private fun handleGaiaPayload(payload: ByteArray) {
         describeGaiaFrame(payload)?.let { frame ->
             RfcommLog.d(mContext, "RFCOMM/FRAME") { frame }
@@ -1429,19 +1599,20 @@ class DeviceSession {
         }
         if (requestReason != null) reconnectNowForRequest(requestReason)
         try {
-            val currentSocket = socket ?: run {
-                RfcommLog.w(mContext, "RFCOMM/TX") { "socket null: ${packet.toHexString(HexFormat.UpperCase)}" }
-                scheduleReconnect("socket null before send", immediate = requestReason != null)
+            val currentLink = link ?: run {
+                RfcommLog.w(mContext, "TX") {
+                    "transport null: ${packet.toHexString(HexFormat.UpperCase)}"
+                }
+                scheduleReconnect("transport null before send", immediate = requestReason != null)
                 return
             }
             noteTxForPairing(packet)
-            RfcommLog.d(mContext, "RFCOMM/TX") { packet.toHexString(HexFormat.UpperCase) }
-            // Several coroutines write to the one socket; a frame must never be interleaved
-            // with another.
-            synchronized(writeLock) {
-                currentSocket.outputStream.write(packet)
-                currentSocket.outputStream.flush()
+            RfcommLog.d(mContext, "${currentLink.label}/TX") {
+                packet.toHexString(HexFormat.UpperCase)
             }
+            // The link serialises writes internally; the session-level lock also guards the
+            // pairing bookkeeping that happens just above.
+            currentLink.write(packet)
         } catch (e: IOException) {
             Log.e(TAG, "Send packet failed", e)
             RfcommLog.e(mContext, TAG, "send failed: ${e.message.orEmpty()}")
@@ -1714,6 +1885,24 @@ class DeviceSession {
     private fun Int.floorMod(divisor: Int): Int = ((this % divisor) + divisor) % divisor
 
     fun setANCMode(mode: Int) {
+        // OPPO speaks OPOv1: there is no GAIA command table, so the frame is built from the
+        // OPOv1 table and the follow-up query is the OPPO ANC query, not a GAIA one.
+        if (vendor == PodVendor.OPPO) {
+            val oppoPacket = OppoCommandTable.setAnc(mode)
+                ?: OppoCommandTable.setAncCompatible(mode)
+                ?: return
+            Log.d(TAG, "OPPO set ANC: ui=$mode")
+            currentAnc = mode
+            ancWriteExpectedUi = mode
+            ancWriteGraceUntilMs = SystemClock.elapsedRealtime() + WRITE_CONFIRM_GRACE_MS
+            changeUIAncStatus(mode)
+            CoroutineScope(Dispatchers.IO).launch {
+                sendPacketSafe(oppoPacket, "OPPO anc control")
+                delay(OPPO_COMMAND_SPACING_MS * 5)
+                sendPacketSafe(OppoCommandTable.queryAnc)
+            }
+            return
+        }
         val packet = commandTable().setNoiseMode(mode) ?: return
         Log.d(TAG, "set noise mode: ui=$mode wire=${commandTable().ancUiToWire(mode)}")
         currentAnc = mode
@@ -1741,6 +1930,10 @@ class DeviceSession {
      * [BATTERY_IDS_WAIT_MS] gets the model table's default ids as before.
      */
     private suspend fun queryBatterySequence() {
+        if (vendor == PodVendor.OPPO) {
+            sendPacketSafe(OppoCommandTable.queryBattery, "OPPO battery query")
+            return
+        }
         val table = commandTable()
         val known = batteryIds
         if (known != null) {
@@ -1775,6 +1968,15 @@ class DeviceSession {
      * plugins for reported features; without one everything is asked as before.
      */
     private suspend fun sendStatusQueryPackets(immediateReconnect: Boolean = true) {
+        if (vendor == PodVendor.OPPO) {
+            // OPOv1 has a fixed query set; there is no feature list to gate on.
+            sendPacketSafe(OppoCommandTable.queryStatus, "OPPO status query")
+            delay(OPPO_COMMAND_SPACING_MS)
+            sendPacketSafe(OppoCommandTable.queryBattery)
+            delay(OPPO_COMMAND_SPACING_MS)
+            sendPacketSafe(OppoCommandTable.queryAnc)
+            return
+        }
         val table = commandTable()
         val reason = if (immediateReconnect) "status query" else null
         val snapshot = DeviceRegistry.supportedFeaturesFor(deviceName())

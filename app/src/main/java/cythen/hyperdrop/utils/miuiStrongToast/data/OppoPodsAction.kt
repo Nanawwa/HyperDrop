@@ -43,6 +43,10 @@ object OppoPodsAction {
     const val ACTION_LDAC_CHANGED = "cythen.hyperdrop.action.ldac_changed"
     const val ACTION_DUAL_CONNECTION_CHANGED = "cythen.hyperdrop.action.dual_connection_changed"
     const val ACTION_CYCLE_ANC = "cythen.hyperdrop.action.cycle_anc"
+    // OPPO-family feature echoes. MOONDROP reports these through GAIA feature bits; the
+    // OPOv1 side pushes a feature id instead, so the same UI listens on these.
+    const val ACTION_PODS_GAME_MODE_CHANGED = "cythen.hyperdrop.action.pods_game_mode_changed"
+    const val ACTION_PODS_HI_RES_CHANGED = "cythen.hyperdrop.action.pods_hi_res_changed"
     const val ACTION_RFCOMM_LOG_CONNECT = "cythen.hyperdrop.action.rfcomm_log_connect"
     const val ACTION_RFCOMM_LOG_DISCONNECT = "cythen.hyperdrop.action.rfcomm_log_disconnect"
     const val ACTION_RFCOMM_LOG_CLEAR = "cythen.hyperdrop.action.rfcomm_log_clear"

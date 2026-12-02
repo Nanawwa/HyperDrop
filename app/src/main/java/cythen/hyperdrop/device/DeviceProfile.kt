@@ -43,6 +43,13 @@ interface DeviceProfile {
     /** Stable key used to locate this model's built-in art (asset slug). */
     val imageKey: String get() = id
 
-    /** Transport capabilities recorded for this model. Only RFCOMM is implemented today. */
+    /**
+     * Which ecosystem this model belongs to. Selects the wire protocol: [PodVendor.MOONDROP]
+     * speaks GAIA (see [commandTable]); [PodVendor.OPPO] speaks OPOv1 (see `pods.oppo`) and
+     * ignores [commandTable].
+     */
+    val vendor: PodVendor get() = PodVendor.MOONDROP
+
+    /** Transport capabilities recorded for this model. */
     val transports: List<PodTransport> get() = listOf(PodTransport.RFCOMM_GAIA)
 }

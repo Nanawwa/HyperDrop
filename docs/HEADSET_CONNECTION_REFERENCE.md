@@ -25,7 +25,7 @@ LSPosed 作用域仅 `com.google.android.gms` 与 `com.android.settings`；`com.
 
 | 协议 | 承载 | 服务/UUID | 典型机型 |
 |---|---|---|---|
-| GAIA V3 | BLE GATT | `00001100-d102-11e1-9b23-00025b00a5a5` | GA2、EDGE 等 dual-mode |
+| GAIA V3 | BLE GATT | `00001100-d102-11e1-9b23-00025b00a5a5` | GA2 等 dual-mode |
 | GAIA V4 | RFCOMM / SPP | `00001101-0000-1000-8000-00805f9b34fb` | 布丁 PUDDING |
 | 私有 9ECA | BLE GATT | `9eca0000-7f3a-4f32-9a38-a91b2c6e0100` | 蓝讯系（音量/EQ/音源） |
 
@@ -57,7 +57,9 @@ GA2 等 dual-mode 设备有**两个地址**：系统配对/A2DP 用的 PUBLIC �
 
 `CACHED_LE_MAX_TRIES = 3`：每次 5 秒轮询，约 15 秒连不上就淘汰该缓存地址重新发现。经典蓝牙设备（如布丁）BLE 失败后**回退 RFCOMM/SPP**；3.4.2 修复过"该回退在重构中丢失调用点导致空等 50 秒"的回归。
 
-> 对 HyperDrop 的意义：这正是审计 D4 的核心。当前 `DeviceSession.kt` 硬编码 `createRfcommSocketToServiceRecord`，`PodTransport` 三值只赋值不读取，无 `BluetoothGatt` / `BluetoothLeScanner`。要实现 EDGE 等 dual-mode 机型，必须补上动态 LE 地址发现 + GATT 通道。（本轮不实现。）
+> 对 HyperDrop 的意义：这正是审计 D4 的核心。原实现 `DeviceSession.kt` 硬编码 `createRfcommSocketToServiceRecord`。现在已补上 `pods/transport/`（`PodTransportLink` + RFCOMM/GATT 双实现 + 失败回落），GATT 路径尚待真机验证。
+>
+> **2026-12 更正**：EDGE / EDGE 2 **不是** dual-mode BLE 机型。真机实测（Edge2Pods, fw 1.2.5）证明 EDGE 2 走 Classic RFCOMM/SPP channel 1，没有 GAIA BLE service。详见 [FUSION_MOONDROP_OPPO.md](FUSION_MOONDROP_OPPO.md) §3。
 
 ### 4.3 GATT 读写串行化
 
@@ -167,7 +169,7 @@ MoonEar `DeviceMatcher.kt` 三级判定：
 
 ## 10. 对 HyperDrop 的可借鉴清单（按优先级）
 
-1. **【高，D4】动态 LE 地址发现 + GATT 通道 + BLE 失败回退 SPP**：适配 EDGE 等 dual-mode 机型的前置，需借道 GMS 进程扫描（本轮不实现）。
+1. **【高，D4】动态 LE 地址发现 + GATT 通道 + BLE 失败回退 SPP**：适配真正 dual-mode 机型的前置。EDGE / EDGE 2 经实测不需要（走 SPP）。
 2. **【高】能力表双封装判别**：补 32 位位图分支，避免老固件解析错误（需实测样本）。
 3. **【中】主动阶梯探测 ANC 路径 + 响应驱动补全**：新机型能力表缺失时更稳健。
 4. **【中】协议指纹学习**：补名字门禁盲区（Robin's Earphones 等），本轮不改识别算法，仅记录。
