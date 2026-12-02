@@ -1,88 +1,164 @@
-<div align="center">
-
-<img src="https://github.com/user-attachments/assets/e8a3df6b-6e67-485a-ae1c-018ac24e87d4" width="120" height="120" style="border-radius: 24px;" alt="HyperDrop Icon"/>
-
 # HyperDrop
 
-**System-level MOONDROP earphone control for HyperOS devices**
+**System-level earphone control for Xiaomi HyperOS: MOONDROP and OPPO in one module**
+
+A single LSPosed module driving both ecosystems. The protocol layers are fully isolated; the UI and system integration share one state model.
 
 [![Platform](https://img.shields.io/badge/Platform-Android-green?style=flat-square&logo=android)](https://android.com)
 [![LSPosed](https://img.shields.io/badge/Framework-LSPosed-blueviolet?style=flat-square)](https://github.com/LSPosed/LSPosed)
-[![HyperOS](https://img.shields.io/badge/ROM-HyperOS%203+-orange?style=flat-square)](https://hyperos.mi.com)
-[![DSH](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
+[![HyperOS](https://img.shields.io/badge/ROM-HyperOS%203%2B-orange?style=flat-square)](https://hyperos.mi.com)
+[![License](https://img.shields.io/badge/License-GPL%20v3-blue?style=flat-square)](LICENSE)
 
-**English** | **[简体中文](../../README.md)** | **[繁體中文](README_zh-TW.md)**
+[简体中文](../../README.md) | English | [繁體中文](README_zh-TW.md)
 
-</div>
+---
 
-An Xposed module that provides system-level control for **MOONDROP earphones** on Xiaomi HyperOS devices. It bundles **45 models** with adaptation profiles and artwork; **PUDDING / MD-TWS-056 and MIRAGE are verified on real hardware**, while the rest are adapted by protocol inference.
+## Supported Devices
 
-### Earphone Features
+| Ecosystem | Protocol | Transport | Models |
+|---|---|---|---|
+| MOONDROP | Qualcomm GAIA v3 / v4 | RFCOMM (SPP) · BLE GATT | 45 profiles, 17 verified on hardware |
+| OPPO / OnePlus / realme | OPOv1 | RFCOMM (SPP) | Matched by product line; capabilities opened by device reports |
 
-> The controls shown depend on the current model's adapted capabilities; unverified models only show their conservative supported subset.
+> Unverified models only expose a conservative capability set. Protocol details per model are in [docs/](../../docs/).
 
-- **Noise Cancellation Control** — Supports Off / Transparency / Basic ANC / Adaptive ANC / Wind Noise Reduction.
-- **Three-part Battery Display** — Reads the real GAIA battery levels for the left earbud, right earbud, and charging case.
-- **Earbud-side Mode Sync** — When ANC is changed by a long-press on the earbuds, the module syncs it from an active report or the status poll and refreshes all three battery values at the same time.
-- **Gain Control** — Supports Low / Medium / High output gain.
-- **Indicator Light Control** — Turns the earphone indicator light on or off.
-- **Prompt Tone** — Prompt tone on/off and volume (volume is reported on release; percentage shown on the right).
-- **LHDC** — LHDC codec toggle (switching may briefly disconnect and auto-reconnect).
-- **Dual-device Connection** — Dual-device toggle; mutually exclusive with LHDC, with a confirmation dialog when switching.
-- **Status Refresh** — A refresh button at the top-right of the control page queries the device immediately and echoes the real state.
+## Features
 
-### HyperOS Integration
+**Noise control and audio**
+- ANC modes: Off / Transparency / Basic / Adaptive / Wind Noise Reduction, shown per model capability
+- 5-band parametric EQ read/write — verified on EDGE 2
+- LHDC / LC3 / LDAC codec toggles where supported
+- Three-step gain, prompt tone on/off and volume (MOONDROP)
 
-- **Hyper Island** — Uses HyperOS Focus Notification to show earphone status and opens the earphone control popup when tapped.
-- **Fusion Device Center** — Supports the HyperOS Device Center earphone card entry.
-- **Settings Integration** — Integrates with the HyperOS advanced headset page and system Bluetooth device settings.
-- **Model Compatibility** — Uses the internal compatibility Device ID `01010607`; no user-facing spoofed-model setting is required.
+**Battery and status**
+- Left / right / case battery levels; headphones report a single cell
+- Mode sync after an earbud-side ANC change, refreshing battery at the same time
+- Manual refresh reads the real device state
 
-### Module Features
+**System integration**
+- Focus Island (HyperOS Focus Notification)
+- Device Center earphone card
+- Bluetooth settings page and advanced earphone page
+- Quick popup and a dedicated detail page
 
-- **Quick Popup** — Tap the Hyper Island or an earphone entry to view battery, ANC, and quick controls.
-- **Dedicated Detail Page** — Provides product artwork, battery, ANC, gain, indicator light, prompt tone, LHDC, dual-device, head tracking, and app settings for adapted models.
-- **Bundled Model Artwork** — Box / left / right images for all 45 models are bundled in the APK; unmatched models fall back to default artwork. Custom images (uploaded in settings) still override the built-in ones.
-- **Adaptation Status Page** — Settings page listing all adapted models, grouped into "Verified on hardware" and "Protocol inferred".
-- **Languages** — Supports Traditional Chinese, Simplified Chinese, English, and Follow System; Follow System is the default on first install, falling back to English for unsupported locales.
+**OPPO-specific**
+- Game mode (low latency), Hi-Res, spatial audio, transparency vocal enhancement
+- Dual-device connection
 
-### Device Support and Protocol
+## Architecture
 
-HyperDrop communicates directly with the earphones over Classic Bluetooth RFCOMM / SPP and controls supported MOONDROP models through Qualcomm GAIA v4. The MOONDROP official app does not need to stay running. Adapted models are listed in the in-app "Device adaptation" page; protocol details, commands, battery parsing, and HyperOS mapping are in [PUDDING_ADAPTATION.md](../../PUDDING_ADAPTATION.md).
+```
+                  ┌────────────────────────────────────┐
+   HyperOS        │  Focus Island / Device Center / UI  │
+                  └────────────────┬───────────────────┘
+                                   │ shared state (battery / ANC / codec)
+                  ┌────────────────▼───────────────────┐
+                  │          DeviceSession             │
+                  │   vendor split · reconnect · yield  │
+                  └───────┬────────────────┬───────────┘
+          GAIA codec      │                │      OPOv1 codec
+                  ┌───────▼──────┐  ┌──────▼──────────┐
+                  │ GaiaCommand  │  │ OppoPackets     │
+                  │ Table        │  │ OppoPacketFramer│
+                  └───────┬──────┘  └──────┬──────────┘
+                  ┌───────▼────────────────▼───────────┐
+                  │          PodTransportLink          │
+                  │     RFCOMM (SPP)  │   GATT (LE)    │
+                  └────────────────────────────────────┘
+```
 
-PUDDING / MD-TWS-056 and MIRAGE are verified on real hardware; other models are protocol-inferred from MiuixMoondrop's adaptation data and have not been confirmed on real devices.
+- The codec is chosen from the device profile's `vendor`, never by sniffing bytes
+- Transports are tried in the profile's declared order, falling back to SPP
+- One connection holds exactly one `PodTransportLink`, discarded on disconnect
 
-### System Requirements
+## Verified Hardware
 
-- Xiaomi device running **HyperOS** (Android 15+; Hyper Island integration primarily targets HyperOS 3).
-- **LSPosed** API version >= 101.
+**MOONDROP EDGE 2 (MD-HP-033)** — measured December 2026:
 
-### Usage
+| Item | Finding |
+|---|---|
+| Form factor | Over-ear headphone, not TWS; single battery cell, no case |
+| Transport | Classic RFCOMM / SPP channel 1 (**no** BLE GATT service) |
+| Chip | Bluetrum BT8931H running Qualcomm GAIA v3 |
+| ANC | ANC_V2, mode byte `0` off / `1` basic / `2` transparency / `3` anti-wind / `4` adaptive |
+| Parametric EQ | 5 bands, read and write (feature `0x05`, GET `0x0A05` / SET `0x0A06`) |
+| Prompt tone / dual connection | Supported |
+| Charging state | Not reported over Bluetooth; the official app shows none either |
+| Codecs | LDAC works; LHDC reports 0 (spec sheet claims support, unconfirmed); no LC3 |
 
-1. Install the APK.
-2. Enable the module in LSPosed and select the recommended scopes.
-3. Restart the required scopes or reboot the device.
-4. Connect a supported MOONDROP earphone via Bluetooth (45 bundled models; PUDDING / MD-TWS-056 and MIRAGE verified on hardware).
+> The EDGE 2 firmware accepts and echoes back any mode value 0–5, so a successful read is not proof that a mode exists. The module exposes only the four measured modes.
 
-### Coexisting with the Official App (Optional)
+Other verified models and per-model protocol notes: [docs/CONTROL_PROTOCOL_BY_MODEL.md](../../docs/CONTROL_PROTOCOL_BY_MODEL.md).
 
-The MOONDROP official app and HyperDrop both use the same SPP / GAIA control channel. To have HyperDrop yield the control channel while the official app is running, enable **Yield to official app** in HyperDrop settings:
+## Installation
 
-1. Enable the toggle in HyperDrop settings (off by default).
-2. Add the official app `com.moondroplab.moondrop.moondrop_app` to this module's LSPosed scope (included in the recommended scope list since 1.0.3).
-3. Reboot the device so the new scope takes effect.
+**Requirements**
+- Xiaomi device running HyperOS (Android 15+; Focus Island features target HyperOS 3+)
+- LSPosed API >= 101
 
-While enabled, once the official app process is alive and the earphones are connected, HyperDrop releases the RFCOMM channel, stops sending control commands, and hides its own status cards; control resumes automatically ~12 s after the official app is force-stopped. Behavior is unchanged when the app is not installed, the scope is not active, or the toggle is off.
+**Steps**
+1. Install the APK
+2. Enable the module in LSPosed and select the recommended scope
+3. Reboot the scope or the device
+4. Connect a supported earphone — the device list labels each entry `MOONDROP · GAIA` or `OPPO · OPOv1`
 
-### Credits
+## Coexistence with the Official App
 
-- [HyperPods](https://github.com/Art-Chen/HyperPods) — original project foundation.
-- [OppoPods](https://github.com/1812z/OppoPods) — reference for HyperOS earphone integration and implementation.
-- [HyperOriG](https://github.com/KiriChen-Wind/HyperOriG) — reference for multi-process HyperOS integration, Focus Island, and Device Center routing.
-- [PuddingPods](https://github.com/lingbai-rong/PuddingPods) — foundation of this project.
-- [Miuix](https://github.com/YuKongA/miuix) — HyperOS-style Compose UI components.
-- [MiuixMoondrop](https://github.com/huime180/MiuixMoondrop) — reference for multi-device adaptation data, capability definitions, and mutual-exclusion logic.
+The MOONDROP app and HyperDrop contend for the same SPP / GAIA control channel. To let HyperDrop yield while the official app runs:
 
-### License
+1. Enable **yield while the official app runs** in HyperDrop settings
+2. Add `com.moondroplab.moondrop.moondrop_app` to the module scope in LSPosed
+3. Reboot so the new scope takes effect
+
+Once enabled, HyperDrop releases the RFCOMM channel and hides its status card while the official app is alive and the earphone is connected; control resumes about 12 seconds after the app is force-stopped.
+
+## Building
+
+```bash
+# Android SDK required; local.properties is not tracked
+echo "sdk.dir=/path/to/Android/Sdk" > local.properties
+
+./gradlew assembleDebug          # output in app/build/outputs/apk/debug/
+./gradlew testDebugUnitTest      # unit tests
+```
+
+Toolchain: AGP 9.1.0 · Kotlin 2.4.21 · compileSdk 37 · minSdk 35 · LSPosed API 101.0.1
+
+## Repository Map
+
+| Document | Contents |
+|---|---|
+| [HANDOFF.md](../../HANDOFF.md) | Current project state, known gaps, onboarding notes |
+| [FUSION_MOONDROP_OPPO.md](../../docs/FUSION_MOONDROP_OPPO.md) | Dual-protocol architecture decisions |
+| [CONTROL_PROTOCOL_BY_MODEL.md](../../docs/CONTROL_PROTOCOL_BY_MODEL.md) | Per-model protocol findings |
+| [HEADSET_CONNECTION_REFERENCE.md](../../docs/HEADSET_CONNECTION_REFERENCE.md) | Connection layer reference (LE discovery, GATT serialisation) |
+
+## Credits
+
+**Upstream projects**
+- [HyperPods](https://github.com/Art-Chen/HyperPods) (GPL-3.0) — the original HyperOS earphone integration
+- [PuddingPods](https://github.com/lingbai-rong/PuddingPods) — HyperDrop's direct predecessor
+- [OppoPods](https://github.com/1812z/OppoPods) (GPL-3.0) — source of the OPOv1 stack in `pods/oppo/`
+
+**Protocol and adaptation research**
+- [Edge2Pods](https://github.com/Konakonai/Edge2Pods) (MIT) — real-hardware EDGE 2 measurements, ANC and PEQ data
+- [MiuixMoondrop](https://github.com/huime180/MiuixMoondrop) — model adaptation data and capability definitions
+- [HyperOriG](https://github.com/KiriChen-Wind/HyperOriG) — HyperOS multi-process integration references
+- [HyperEars](https://github.com/silverpoetry/HyperEars) — Pill family and Robin protocol captures
+
+**UI and libraries**
+- [Miuix](https://github.com/YuKongA/miuix) (Apache-2.0) — HyperOS-style Compose components
+
+## Contributors
+
+- **[C1-000](https://github.com/C1-000)** — project author. 64 commits: all upstream protocol reverse-engineering, the 45 model profiles, and the module core.
+- **[lingbai-rong](https://github.com/lingbai-rong)** — PuddingPods foundation, 3 commits.
+- **[Nanawwa](https://github.com/Nanawwa)** — dual-protocol refactor: transport abstraction, OPPO OPOv1 support, EDGE 2 adaptation and PEQ. 4 commits, ~3000 lines.
+
+> GitHub's contributor graph counts by commit email, so one person using several addresses shows up as several entries. In this history C1-000 committed under four addresses and Nanawwa under three, which is why the graph shows more names than there are people.
+
+## License
 
 [GPL-3.0](../../LICENSE)
+
+This project includes code ported from OppoPods (`pods/oppo/`), also released under GPL-3.0.

@@ -2,7 +2,7 @@
 
 > 目标：为 HyperDrop 适配更多蓝牙协议/设备提供依据。
 > 分析对象：`moondrop link.apk`（110,710,316 B，SHA256 `04756B49ACFEA523758D86101C96C1824B7B209AE3A8836C07837088E795D2D5`，v2.25.0c），
-> 包名 `com.moondroplab.moondrop.moondrop_app`，Flutter + 原生混合架构。Dart AOT 未混淆，已用 blutter 反编译为带注解汇编（见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3）。
+> 包名 `com.moondroplab.moondrop.moondrop_app`，Flutter + 原生混合架构。Dart AOT 未混淆，已用 blutter 反编译为带注解汇编（见 `RE_REPORT.md` §3）。
 > 工作副本：`pudding\research\apps\moondrop link.apk`，解包目录 `_re\apk`。
 
 ## 0. 证据等级与方法
@@ -33,7 +33,7 @@
 **机型→功能列表是服务端下发**：Dart `getDeviceFunc`（`net/http_utils.dart` 0x4d3a08）请求 `GET https://cdn-service.moondroplab.tech/api/v1/ota-config-app-resources/all`（query `version,appVersion`）；`products_all.json` 不含功能清单。本地按 UUID 匹配 chipType。native 层的识别与能力不依赖这份列表：能力以耳机上报的 feature 为准，见 [OFFICIAL_APP_FULL_CHAIN.md](OFFICIAL_APP_FULL_CHAIN.md) 第 1、5 节。
 → 对 HyperDrop 的启示：**识别应基于 UUID + 能力探测，而非设备名字符串**（当前 `DeviceModels.kt` 正是按名字 alias 匹配，这是根本差异）。
 
-**Dart 层补充（blutter 一级证据，详见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3）**：
+**Dart 层补充（blutter 一级证据，详见 `RE_REPORT.md` §3）**：
 - `transportType` 来自本地 Android 蓝牙设备类型：`BluetoothDevice.getType()`（native `PairedDevicesFetcher.smali:345`，1=CLASSIC/2=LOW_ENERGY/3=DUAL）→ native `FoundDevice.getBluetoothType().name()` 写入 `map["transportType"]`（`BluetoothConnectionHandler.smali:5514-5528`）→ Dart `scanResultTransportType`（`utils/home_device_utils.dart` 0x51635c）→ `BluetoothTransportType.normalize`（`common/BluetoothTransportType.dart` 0x4d1ae8）`LOW_ENERGY`→BLE、其余→CLASSIC，再随 `connectDeviceBT` 传给 native。它是**运行时设备属性，不是服务端机型元数据**；HyperDrop 的连接分派应读取本次扫描/系统设备类型，缺省 SPP。
 - ANC UI 序号→wire 恒等：`_handleSetANCIndexEventV2`（`pages/device/DeviceV3.dart` 0x7d2764）→ `toStandardAncIndexV2`（`utils/device_utils.dart` 0x7d29b8，越界归零）→ `Mock.standardAncIndexMapV2`=`[0,1,2,3,4,5]`（`common/Mock.dart` 0x7d11ec）→ `setAncV2Mode(wire)`；模式名放在 i18n 标签中。ANC 拖拽排序经 `setAncV2SwitchConf` 写回耳机（native `00 1D 40 2A`）；默认列表顺序未从汇编钉死，HyperDrop 真机表仍权威。
 

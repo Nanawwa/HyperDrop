@@ -192,7 +192,7 @@
 ### B1 "官方无机型分支"的边界
 
 - 可证（L1）：`AncV2Handler.smali:1886-1968` 读 `mode` → `check-cast Integer` → 仅校验 `0<=mode<6` → 直传 `setCurrentMode(I)`，无查表；`AncHandler.smali:648-720` 同样透传；`L23-33` 六个 `MODE_*` 常量是死常量（全文只在声明行出现）。
-- Dart 层现已可用 blutter 反编译（未混淆，`_dart_re\out\asm\moondrop_app\`）。已核对的关键路径（见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3）：ANC 序号恒等映射（无"机型→mode"查表）、transportType 来自本地蓝牙设备类型（无"机型→传输"静态表）、"机型→功能/资源路由"来自服务端 `getDeviceFunc`（仅 UI/资源门控，非命令表）。因此原先"Dart 无法证实/证伪"的边界已收窄；但 Dart 全部控制流未穷尽，不能据此断言整个 app 绝无其它型号分支。
+- Dart 层现已可用 blutter 反编译（未混淆，`_dart_re\out\asm\moondrop_app\`）。已核对的关键路径（见 `RE_REPORT.md` §3）：ANC 序号恒等映射（无"机型→mode"查表）、transportType 来自本地蓝牙设备类型（无"机型→传输"静态表）、"机型→功能/资源路由"来自服务端 `getDeviceFunc`（仅 UI/资源门控，非命令表）。因此原先"Dart 无法证实/证伪"的边界已收窄；但 Dart 全部控制流未穷尽，不能据此断言整个 app 绝无其它型号分支。
 
 ### B2 `EDGE` 的 chipType 与控制协议不冲突
 
@@ -249,7 +249,7 @@
 | # | 未决问题 | 现状 |
 |---|---|---|
 | C1 | 每一款机型实际走哪条控制路径（ANC_V2 / AudioCuration / 其它） | 官方不靠机型表分派（B1），路径由**固件**决定；app 用 `GET_SUPPORTED_FEATURES` 运行时探测；需逐款实测 |
-| C2 | Dart 层是否还有一层 mode 语义转换 | **已关闭**：blutter 反编译（[RE_REPORT.md](../../docs/RE_REPORT.md) §3.1）证明 ANC UI 序号经 `toStandardAncIndexV2` + `standardAncIndexMapV2` 恒等映射到 wire，native 只做范围检查；语义在 i18n 标签里。注：Dart 全部控制流未穷尽，恒等映射只对 AudioCuration/ANC V2 路径已证 |
+| C2 | Dart 层是否还有一层 mode 语义转换 | **已关闭**：blutter 反编译（`RE_REPORT.md` §3.1）证明 ANC UI 序号经 `toStandardAncIndexV2` + `standardAncIndexMapV2` 恒等映射到 wire，native 只做范围检查；语义在 i18n 标签里。注：Dart 全部控制流未穷尽，恒等映射只对 AudioCuration/ANC V2 路径已证 |
 | C3 | 9ECA 与 GAIA 能否在同一物理连接上并存 | 代码层 `ble/source` 无 `disconnectGaia` 引用（L1），但能否并存受 BLE 连接数与固件策略限制（L5）；需实测 |
 | C4 | `EDGE` 实际控制栈 | 官方 chipType=bluetrum，二手记录=GAIA v3 BLE，二者不冲突但都未在本机验证；需实测 |
 
@@ -257,7 +257,7 @@ C1/C3/C4 仍需真机验证：对目标耳机开 HCI snoop（`btsnoop_hci.log`�
 
 ### 5.1 Dart 层新增结论（blutter 一级证据，本轮关闭 C2）
 
-Dart AOT 未混淆，已用 blutter 反编译为带注解汇编（`_dart_re\out\asm\moondrop_app\`），下列结论来自 [RE_REPORT.md](../../docs/RE_REPORT.md) §3：
+Dart AOT 未混淆，已用 blutter 反编译为带注解汇编（`_dart_re\out\asm\moondrop_app\`），下列结论来自 `RE_REPORT.md` §3：
 
 - **transportType**：源头是本地 `BluetoothDevice.getType()`（`PairedDevicesFetcher.smali:345`）→ native `FoundDevice.getBluetoothType().name()` 写入 `map["transportType"]`（`BluetoothConnectionHandler.smali:5514-5528`）→ Dart `scanResultTransportType`（`utils/home_device_utils.dart` 0x51635c）→ `BluetoothTransportType.normalize`（`common/BluetoothTransportType.dart` 0x4d1ae8）`LOW_ENERGY`→BLE、其余→CLASSIC；随 `connectDeviceBT` 回传 native。是运行时设备属性，不是服务端机型元数据；支持 §2.1 的"连接只看 transportType"结论。
 - **ANC 序号**：`DeviceV3.dart`(0x7d2764) → `toStandardAncIndexV2`（越界归零）→ `standardAncIndexMapV2`=`[0,1,2,3,4,5]` → `setAncV2Mode(wire)`；语义在 i18n 标签（`anc_effect1`=基础降噪/2=抗风噪/3=自适应降噪/4=LIVE 降噪）。支持 §7.1 的"native 只做 0<=mode<6"。

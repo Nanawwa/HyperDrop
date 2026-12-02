@@ -1,7 +1,7 @@
 # 各机型真实控制协议结论 —— 官方 app smali 一级证据
 
 > 回答的问题：在官方 app 中，**每款蓝牙 TWS 耳机日常真正在蓝牙上跑的控制协议是什么**？
-> 证据：对 `pudding\_work\ml_smali`（11,398 个 smali class，来自官方 APK `com.moondroplab.moondrop.moondrop_app`）的逐类反编译阅读；Dart 层用 blutter 反编译出带注解汇编（`_dart_re\out\asm\moondrop_app\`），见 §2.5 与 [RE_REPORT.md](../../docs/RE_REPORT.md) §3。
+> 证据：对 `pudding\_work\ml_smali`（11,398 个 smali class，来自官方 APK `com.moondroplab.moondrop.moondrop_app`）的逐类反编译阅读；Dart 层用 blutter 反编译出带注解汇编（`_dart_re\out\asm\moondrop_app\`），见 §2.5 与 `RE_REPORT.md` §3。
 
 ## 0. 一句话结论
 
@@ -19,7 +19,7 @@
 | 【推断】 | 基于一级证据的合理外推，未逐字节验证 |
 | 【二手】 | MiuixMoondrop / FxxkMoondrop / PuddingPods 等第三方实测记录，仅对照 |
 
-Dart AOT 未启用 `--obfuscate`（998 个 `package:` URI、方法名与源码路径可读），已用 blutter 反编译为带注解汇编（`_dart_re\out\asm\moondrop_app\`）；分析口径与复现步骤见 [RE_METHODOLOGY.md](../../docs/RE_METHODOLOGY.md)。下列 §2.5 是 Dart 层直接证据，其余 Dart 细节见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3。
+Dart AOT 未启用 `--obfuscate`（998 个 `package:` URI、方法名与源码路径可读），已用 blutter 反编译为带注解汇编（`_dart_re\out\asm\moondrop_app\`）；分析口径与复现步骤见 `RE_METHODOLOGY.md`。下列 §2.5 是 Dart 层直接证据，其余 Dart 细节见 `RE_REPORT.md` §3。
 
 运行时日志 `_logs2\` 中有 GAIA 会话的受控设备只有 MOONDROP Pudding（`3B:75:4A:DB:15:40`，无 HCI snoop / btsnoop / pcap 抓包文件）；日志里另一个 MAC `8C:51:09:BE:A1:1C`（Mijia Audio Glasses 2 A11C）只出现在被动系统路由列表中，从未成为受控目标。因此"每款机型"的结论只能从 app 的分发逻辑推出，不能靠日志。
 
@@ -79,7 +79,7 @@ Dart 层只把语义意图交给 native，命令字节仍由 Qualcomm GAIA 栈�
 2. **ANC UI 序号是恒等映射到 wire**：`DeviceV3.dart`(0x7d2764) `_handleSetANCIndexEventV2` → `toStandardAncIndexV2`（`utils/device_utils.dart` 0x7d29b8，越界/负值归零）→ `Mock.standardAncIndexMapV2`（`common/Mock.dart` 0x7d11ec，实测 `[0,1,2,3,4,5]`）→ `FlutterNative.setAncV2Mode(wire)`。native 收到 mode 后只做 `0<=mode<6` 范围检查（§2.2）原样下发，所以 Dart 层的"序号→wire"是**恒等**的，模式名的含义放在 i18n 标签里（`generated/intl/messages_zh_CN.dart`：`anc_effect1`=基础降噪 / 2=抗风噪 / 3=自适应降噪 / 4=LIVE 降噪，`anc_set_close/tp/anc`=关闭/通透/降噪）。
 3. **ANC 排序可写回耳机**：`ANCPageV2.dart` 的 `SetANCSortEventV2` 把当前顺序 join 成字符串 → `FlutterNative.setAncV2SwitchConf` 写回耳机（native 命令 `00 1D 40 2A`）。默认 UI 列表顺序未从汇编钉死，可被用户改写；HyperDrop 现有真机表（关 0 / 自适应 1 / 通透 2 / 抗风 3 / 基础 4）仍是权威映射，不要仅凭恒等映射推翻。
 
-此外 `getDeviceFunc`（`net/http_utils.dart` 0x4d3a08）请求 `https://cdn-service.moondroplab.tech/api/v1/ota-config-app-resources/all`（query `version,appVersion`）——这是"机型→功能/资源路由"的服务端来源；`products_all.json` 不含该字段。响应体已按 110 款抓取（`_re_verify/model_routes.json`/`.tsv`）：返回 UI/资源路由清单（如 `/jieli/adaptiveancV2`、`/bluetrum/anc`），仅 4/110 有 anc 路由，但 Pudding/MIRAGE/Qualcomm 无 anc 路由也支持 ANC——**路由只是 UI/资源门控，不是命令路径**。ANC 命令路径由运行时 `GET_SUPPORTED_FEATURES` 的 feature 决定（`0x20`→ANC_V2、`0x8`→AudioCuration），不存在"机型→命令"静态表。细节见 §7 与 [RE_REPORT.md](../../docs/RE_REPORT.md) §3.3。
+此外 `getDeviceFunc`（`net/http_utils.dart` 0x4d3a08）请求 `https://cdn-service.moondroplab.tech/api/v1/ota-config-app-resources/all`（query `version,appVersion`）——这是"机型→功能/资源路由"的服务端来源；`products_all.json` 不含该字段。响应体已按 110 款抓取（`_re_verify/model_routes.json`/`.tsv`）：返回 UI/资源路由清单（如 `/jieli/adaptiveancV2`、`/bluetrum/anc`），仅 4/110 有 anc 路由，但 Pudding/MIRAGE/Qualcomm 无 anc 路由也支持 ANC——**路由只是 UI/资源门控，不是命令路径**。ANC 命令路径由运行时 `GET_SUPPORTED_FEATURES` 的 feature 决定（`0x20`→ANC_V2、`0x8`→AudioCuration），不存在"机型→命令"静态表。细节见 §7 与 `RE_REPORT.md` §3.3。
 
 ---
 
@@ -191,5 +191,5 @@ Dart 层只把语义意图交给 native，命令字节仍由 Qualcomm GAIA 栈�
   - `core\requests\qtil\SetAirohaPeqRequest.smali`（L735-799）、`SetBluetrumBandGainRequest.smali`（L1928-2107）
   - `core\gaia\data\qtil\data\QTILVendorIDs.smali`（L7/L9）
 - `_logs2\modules_2026-11-15T15_52_31.720557.log` L13746 起：Pudding GAIA over RFCOMM 实机 trace
-- Dart 层：`_dart_re\out\asm\moondrop_app\{pages\device\DeviceV3.dart,common\Mock.dart,utils\device_utils.dart,utils\home_device_utils.dart,common\BluetoothTransportType.dart,native\flutter_native.dart,net\http_utils.dart,generated\intl\messages_zh_CN.dart}.asm`（含源码路径与行号注解，见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3）
+- Dart 层：`_dart_re\out\asm\moondrop_app\{pages\device\DeviceV3.dart,common\Mock.dart,utils\device_utils.dart,utils\home_device_utils.dart,common\BluetoothTransportType.dart,native\flutter_native.dart,net\http_utils.dart,generated\intl\messages_zh_CN.dart}.asm`（含源码路径与行号注解，见 `RE_REPORT.md` §3）
 - 二手：`pudding\research\refs\MiuixMoondrop\MiuixMoondrop\{CHANGELOG.md,ADAPTATION.md,PROTOCOL.md}`
