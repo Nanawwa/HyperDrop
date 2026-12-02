@@ -18,7 +18,7 @@ A single LSPosed module driving both ecosystems. The protocol layers are fully i
 | Ecosystem | Protocol | Transport | Models |
 |---|---|---|---|
 | MOONDROP | Qualcomm GAIA v3 / v4 | RFCOMM (SPP); BLE GATT implemented but not verified on hardware | 45 profiles, 17 verified on hardware |
-| OPPO / OnePlus / realme | OPOv1 | RFCOMM (SPP) | Matched by product line; capabilities opened by device reports |
+| OPPO / OnePlus / realme | OPOv1 | RFCOMM (SPP) | Matched by product line; all models share one conservative capability profile |
 
 > Unverified models only expose a conservative capability set. Protocol details per model are in [docs/](../../docs/).
 
@@ -26,7 +26,7 @@ A single LSPosed module driving both ecosystems. The protocol layers are fully i
 
 **Noise control and audio**
 - ANC modes: Off / Transparency / Basic / Adaptive / Wind Noise Reduction, shown per model capability
-- 5-band parametric EQ read/write — verified on EDGE 2 at the protocol level; no UI entry point yet
+- 5-band parametric EQ: the protocol path works and was measured on EDGE 2, but there is no UI entry point yet
 - LHDC / LC3 / LDAC codec toggles where supported
 - Three-step gain, prompt tone on/off and volume (MOONDROP)
 
