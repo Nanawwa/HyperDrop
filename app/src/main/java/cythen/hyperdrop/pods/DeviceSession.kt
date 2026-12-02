@@ -1788,6 +1788,17 @@ class DeviceSession {
 
     /** Dual-connection toggle (feature 0x14), same optimistic + grace strategy. */
     fun setDualConnection(enabled: Boolean) {
+        // OPOv1 carries dual-device connection as a generic feature switch. Without this
+        // branch the call fell through to the GAIA table and put a GAIA frame on an OPPO
+        // socket, which the bud silently ignored.
+        if (vendor == PodVendor.OPPO) {
+            currentDualConnectionEnabled = enabled
+            changeUIDualConnection(enabled)
+            CoroutineScope(Dispatchers.IO).launch {
+                sendPacketSafe(OppoCommandTable.setDualConnection(enabled), "OPPO dual connection")
+            }
+            return
+        }
         val packet = commandTable().setDualConnection(enabled) ?: return
         currentDualConnectionEnabled = enabled
         dualWriteGraceUntilMs = SystemClock.elapsedRealtime() + WRITE_CONFIRM_GRACE_MS
