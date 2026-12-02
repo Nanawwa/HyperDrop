@@ -64,12 +64,22 @@ object DeviceRegistry {
     /** Normalised key so the writer (session) and reader (UI) always agree. */
     private fun featureKey(deviceName: String): String = DeviceModels.normalize(deviceName)
 
-    fun profileFor(name: String?): DeviceProfile =
-        DeviceModels.match(name) ?: fallbackProfile
+    fun profileFor(name: String?): DeviceProfile {
+        DeviceModels.match(name)?.let { return it }
+        // `matches` returns a Boolean, so this must be an explicit `if`: a `?.let` on it
+        // would fire for `false` too and turn every unknown device into an OPPO bud.
+        if (OppoModels.matches(name)) {
+            return OppoModels.genericProfile(name!!.trim())
+        }
+        return fallbackProfile
+    }
 
-    /** True when a concrete model (verified or inferred MOONDROP) owns this name. */
+    /**
+     * True when a concrete model owns this name. OPPO-family buds match by name prefix only;
+     * their exact model is resolved later from the product id the bud reports.
+     */
     fun isSupported(name: String?): Boolean =
-        name != null && DeviceModels.match(name) != null
+        name != null && (DeviceModels.match(name) != null || OppoModels.matches(name))
 
     /** Lookup by stable id, for IPC payloads that carry a device id. */
     fun profileById(id: String): DeviceProfile =

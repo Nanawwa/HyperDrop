@@ -52,6 +52,7 @@ import androidx.core.content.ContextCompat
 import cythen.hyperdrop.R
 import cythen.hyperdrop.config.DeviceImageCatalog
 import cythen.hyperdrop.device.DeviceRegistry
+import cythen.hyperdrop.device.PodVendor
 import cythen.hyperdrop.device.SimulatedDevice
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -229,10 +230,12 @@ fun DevicePickerPage(
                             connectedDeviceName.isNotBlank() &&
                             device.name == connectedDeviceName
                     )
+                    val profile = DeviceRegistry.profileFor(device.name)
                     DeviceRow(
                         title = device.name ?: stringResource(R.string.unknown_device),
                         summary = device.address,
-                        imageKey = DeviceRegistry.profileFor(device.name).imageKey,
+                        imageKey = profile.imageKey,
+                        vendor = profile.vendor,
                         connected = connected,
                         connecting = device.address == connectingDeviceAddress,
                         onClick = { if (connected) onConnectedDeviceClick() else onDeviceSelected(device) },
@@ -303,6 +306,7 @@ private fun DeviceRow(
     title: String,
     summary: String,
     imageKey: String? = null,
+    vendor: PodVendor = PodVendor.MOONDROP,
     connected: Boolean,
     connecting: Boolean,
     onClick: () -> Unit,
@@ -336,6 +340,17 @@ private fun DeviceRow(
                 )
                 Text(
                     text = summary,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.body2,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                // The vendor decides which protocol the session will speak, so it is shown
+                // next to the address instead of being hidden behind a settings page.
+                Text(
+                    text = when (vendor) {
+                        PodVendor.MOONDROP -> "MOONDROP · GAIA"
+                        PodVendor.OPPO -> "OPPO · OPOv1"
+                    },
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     style = MiuixTheme.textStyles.body2,
                     modifier = Modifier.padding(top = 2.dp),
