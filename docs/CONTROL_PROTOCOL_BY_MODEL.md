@@ -133,7 +133,8 @@ Dart 层只把语义意图交给 native，命令字节仍由 Qualcomm GAIA 栈�
 
 | 机型 | 控制协议 | ANC 路径 | 传输 | 来源 |
 |---|---|---|---|---|
-| 羽翼 EDGE | GAIA v3 (vendor 0x001D) | AudioCuration SET `[1,2,4,3]` / GET `[0,1,2,3]`（单字节 mode，非位掩码） | BLE GATT | MiuixMoondrop CHANGELOG L137–139 |
+| 羽翼 EDGE | GAIA v3 (vendor 0x001D) | AudioCuration SET `[1,2,4,3]` / GET `[0,1,2,3]`（单字节 mode，非位掩码） | **RFCOMM / SPP** | moondrop-control 实机 fw 1.4.0；原记 BLE 为误 |
+| 羽翼 EDGE 2 (MD-HP-033) | GAIA v3 (vendor 0x001D) | **ANC_V2**（feature 0x20）identity：0 关 / 1 基础 / 2 通透 / 3 抗风 / 4 自适应 | **RFCOMM / SPP ch.1** | Edge2Pods 实机 fw 1.2.5；无 GAIA BLE service |
 | 布丁 PUDDING | GAIA（v1v2 协商 vendor `0x000A`，业务走 QTIL V3 vendor `0x001D`） | ANC_V2 五档 `00 1D 40 04 <mode>` | RFCOMM SPP `00001101` | CHANGELOG L139–140 + **本链路真机日志**（`_logs2\modules_2026-11-15T15_52_31.720557.log` L13746 起） |
 | 梦回2 Golden Ages 2 | GAIA v3 | AudioCuration SET `[1,2,4,3]` / GET `[0,1,2,3]` | BLE GATT | CHANGELOG L141–142（FxxkMoondrop 抓包+真机） |
 | 太空漫游2 Space Travel 2 | GAIA v3（9ECA 并存） | AudioCuration 同 GA2 | BLE GATT（`9ECA…` 服务并存） | CHANGELOG L143–144 |
