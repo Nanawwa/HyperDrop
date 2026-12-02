@@ -7,7 +7,7 @@ A single LSPosed module driving both ecosystems. The protocol layers are fully i
 [![Platform](https://img.shields.io/badge/Platform-Android-green?style=flat-square&logo=android)](https://android.com)
 [![LSPosed](https://img.shields.io/badge/Framework-LSPosed-blueviolet?style=flat-square)](https://github.com/LSPosed/LSPosed)
 [![HyperOS](https://img.shields.io/badge/ROM-HyperOS%203%2B-orange?style=flat-square)](https://hyperos.mi.com)
-[![License](https://img.shields.io/badge/License-GPL%20v3-blue?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-GPL%20v3-blue?style=flat-square)](../../LICENSE)
 
 [简体中文](../../README.md) | English | [繁體中文](README_zh-TW.md)
 
@@ -17,7 +17,7 @@ A single LSPosed module driving both ecosystems. The protocol layers are fully i
 
 | Ecosystem | Protocol | Transport | Models |
 |---|---|---|---|
-| MOONDROP | Qualcomm GAIA v3 / v4 | RFCOMM (SPP) · BLE GATT | 45 profiles, 17 verified on hardware |
+| MOONDROP | Qualcomm GAIA v3 / v4 | RFCOMM (SPP); BLE GATT implemented but not verified on hardware | 45 profiles, 17 verified on hardware |
 | OPPO / OnePlus / realme | OPOv1 | RFCOMM (SPP) | Matched by product line; capabilities opened by device reports |
 
 > Unverified models only expose a conservative capability set. Protocol details per model are in [docs/](../../docs/).
@@ -26,7 +26,7 @@ A single LSPosed module driving both ecosystems. The protocol layers are fully i
 
 **Noise control and audio**
 - ANC modes: Off / Transparency / Basic / Adaptive / Wind Noise Reduction, shown per model capability
-- 5-band parametric EQ read/write — verified on EDGE 2
+- 5-band parametric EQ read/write — verified on EDGE 2 at the protocol level; no UI entry point yet
 - LHDC / LC3 / LDAC codec toggles where supported
 - Three-step gain, prompt tone on/off and volume (MOONDROP)
 
@@ -42,8 +42,8 @@ A single LSPosed module driving both ecosystems. The protocol layers are fully i
 - Quick popup and a dedicated detail page
 
 **OPPO-specific**
-- Game mode (low latency), Hi-Res, spatial audio, transparency vocal enhancement
-- Dual-device connection
+- Noise control, battery and dual-device connection are wired over OPOv1
+- Game mode, Hi-Res, spatial audio and transparency vocal enhancement exist in the command table but are not wired to the session or UI yet
 
 ## Architecture
 
@@ -68,7 +68,7 @@ A single LSPosed module driving both ecosystems. The protocol layers are fully i
 ```
 
 - The codec is chosen from the device profile's `vendor`, never by sniffing bytes
-- Transports are tried in the profile's declared order, falling back to SPP
+- Transports are tried in the profile's declared order, falling back to SPP; every profile currently declares SPP only, so the GATT path has never run on hardware
 - One connection holds exactly one `PodTransportLink`, discarded on disconnect
 
 ## Verified Hardware
@@ -151,11 +151,11 @@ Toolchain: AGP 9.1.0 · Kotlin 2.4.21 · compileSdk 37 · minSdk 35 · LSPosed A
 
 ## Contributors
 
-- **[C1-000](https://github.com/C1-000)** — project author. 64 commits: all upstream protocol reverse-engineering, the 45 model profiles, and the module core.
+- **[C1-000](https://github.com/C1-000)** — project author. 61 commits: upstream protocol reverse-engineering, the 45 model profiles, and the module core.
+- **[Nanawwa](https://github.com/Nanawwa)** — dual-protocol refactor: transport abstraction, OPPO OPOv1 support, EDGE 2 adaptation and PEQ. 6 commits.
 - **[lingbai-rong](https://github.com/lingbai-rong)** — PuddingPods foundation, 3 commits.
-- **[Nanawwa](https://github.com/Nanawwa)** — dual-protocol refactor: transport abstraction, OPPO OPOv1 support, EDGE 2 adaptation and PEQ. 4 commits, ~3000 lines.
 
-> GitHub's contributor graph counts by commit email, so one person using several addresses shows up as several entries. In this history C1-000 committed under four addresses and Nanawwa under three, which is why the graph shows more names than there are people.
+Several commit addresses and display names in this history belong to the same person. The [.mailmap](../../.mailmap) at the repository root folds them into one identity, so `git shortlog -sne` and GitHub's commit list group them correctly. See [CONTRIBUTING.md](../../CONTRIBUTING.md) before opening a pull request.
 
 ## License
 

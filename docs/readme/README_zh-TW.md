@@ -7,7 +7,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Android-green?style=flat-square&logo=android)](https://android.com)
 [![LSPosed](https://img.shields.io/badge/Framework-LSPosed-blueviolet?style=flat-square)](https://github.com/LSPosed/LSPosed)
 [![HyperOS](https://img.shields.io/badge/ROM-HyperOS%203%2B-orange?style=flat-square)](https://hyperos.mi.com)
-[![License](https://img.shields.io/badge/License-GPL%20v3-blue?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-GPL%20v3-blue?style=flat-square)](../../LICENSE)
 
 [简体中文](../../README.md) | [English](README_en.md) | 繁體中文
 
@@ -17,7 +17,7 @@
 
 | 生態 | 協定 | 傳輸 | 機型 |
 |---|---|---|---|
-| MOONDROP / 水月雨 | Qualcomm GAIA v3 / v4 | RFCOMM (SPP) · BLE GATT | 45 款檔案，其中 17 款實機驗證 |
+| MOONDROP / 水月雨 | Qualcomm GAIA v3 / v4 | RFCOMM (SPP)；BLE GATT 已實作但未經實機驗證 | 45 款檔案，其中 17 款實機驗證 |
 | OPPO / OnePlus / realme | OPOv1 | RFCOMM (SPP) | 依產品線識別，能力由裝置回報開放 |
 
 > 未經實機驗證的機型只顯示保守能力集。各機型協定細節見 [docs/](../../docs/)。
@@ -26,7 +26,7 @@
 
 **降噪與音質**
 - 降噪模式：關閉 / 通透 / 基礎降噪 / 自適應降噪 / 抗風噪，依機型能力顯示
-- 5 段參數等化（PEQ）讀寫，目前 EDGE 2 已實測
+- 5 段參數等化（PEQ）讀寫，目前 EDGE 2 已實測（協定層已接通，介面入口尚未實作）
 - LHDC / LC3 / LDAC 編碼開關（依機型支援）
 - 增益三檔、提示音開關與音量（MOONDROP）
 
@@ -42,8 +42,8 @@
 - 快捷彈窗與獨立詳情頁
 
 **OPPO 專屬**
-- 遊戲模式（低延遲）、Hi-Res、空間音訊、通透人聲增強
-- 雙裝置連線
+- 降噪、電量、雙裝置連線已透過 OPOv1 接通
+- 遊戲模式、Hi-Res、空間音訊、通透人聲增強：命令表已實作，尚未接入工作階段與介面
 
 ## 架構
 
@@ -68,7 +68,7 @@
 ```
 
 - 工作階段依裝置檔案的 `vendor` 選定編解碼器，**不做位元組嗅探**
-- 傳輸層依檔案宣告順序嘗試，全部失敗後回落 SPP
+- 傳輸層依檔案宣告順序嘗試，全部失敗後回落 SPP；目前所有檔案都只宣告 SPP，GATT 路徑尚未在實機執行過
 - 一次連線只持有一個 `PodTransportLink`，斷線即廢棄
 
 ## 已驗證機型
@@ -151,11 +151,11 @@ echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
 ## 貢獻者
 
-- **[C1-000](https://github.com/C1-000)** — 專案作者。64 個提交，全部上游協定逆向、45 款機型檔案與模組主體。
+- **[C1-000](https://github.com/C1-000)** — 專案作者。61 個提交：上游協定逆向、45 款機型檔案、模組主體。
+- **[Nanawwa](https://github.com/Nanawwa)** — 雙協定重構：傳輸層抽象、OPPO OPOv1 接入、EDGE 2 適配與 PEQ 實作，6 個提交。
 - **[lingbai-rong](https://github.com/lingbai-rong)** — PuddingPods 基礎，3 個提交。
-- **[Nanawwa](https://github.com/Nanawwa)** — 雙協定重構：傳輸層抽象、OPPO OPOv1 接入、EDGE 2 適配與 PEQ 實作。4 個提交，約 3000 行。
 
-> GitHub 的貢獻者圖表依郵件統計，同一人的多個郵件會被拆成不同條目。本專案歷史中 C1-000 有 4 個郵件、Nanawwa 有 3 個，因此圖表上的數字看起來比實際人數多。
+歷史提交裡同一人用過多個郵件與署名，倉庫根目錄的 [.mailmap](../../.mailmap) 已將它們歸併為同一身份，`git shortlog -sne` 與 GitHub 提交列表都會按人顯示。想參與貢獻請先讀 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 
 ## 授權
 

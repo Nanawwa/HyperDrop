@@ -20,9 +20,8 @@ HyperDrop 已从"只支持水月雨 GAIA"改造成**双厂商模块**（MOONDROP
 
 | 项 | 值 |
 |---|---|
-| 本地路径 | `C:\Users\lteyo\.zcode\workspace\2f867e6d-9f5d-4281-a6e7-2df379028bc2\HyperDrop` |
-| 当前分支 | `main`，工作区干净 |
-| HEAD | `git log -1` 查看；融合主体是 `ff370cf`，其后为 HANDOFF 与 P0 修复 |
+| 当前分支 | `main` |
+| HEAD | `git log -1` 查看；融合主体是 `ff370cf`，其后为 HANDOFF、PEQ 与文档整理 |
 | 上游（只读） | `origin` → https://github.com/C1-000/HyperDrop （**无写权限**） |
 | 自己的远程 | `nanawwa` → https://github.com/Nanawwa/HyperDrop |
 | Release | `v1.3.0-dual`，附 `app-debug.apk`（debug 签名，54 MB） |
@@ -146,11 +145,11 @@ GAIA feature `0x05`（music processing），GET `0x0A05` / SET `0x0A06`。
 ### 能信
 
 ```bash
-gradle testDebugUnitTest    # 149 个测试全过
+gradle testDebugUnitTest    # 单元测试全过
 gradle assembleDebug        # 构建通过，产出 app-debug.apk
 ```
 
-已覆盖（163 个测试）：
+已覆盖：
 - `DeviceCapabilitiesTest` —— 45 款档案、verified 数量（17）、EDGE 2 的 ANC_V2 映射与能力
 - `OppoProtocolTest` —— 帧布局逐字节、分片、重同步、电量/ANC/产品 ID 解析、畸形包
 - `OppoModelsTest` —— OPPO 产品线识别，且不误吞 `Sony XM5` / `Unknown TWS` 之类
@@ -290,14 +289,13 @@ EDGE / EDGE 2 走 BLE GATT。已加更正注记并修正表格。**如果看到�
 ## 9. 环境与构建
 
 ```bash
-# SDK 路径（local.properties 已被 gitignore，需自行创建）
-sdk.dir=C:/Users/lteyo/AppData/Local/Android/Sdk
+# SDK 路径（local.properties 已被 gitignore，需自行创建，填本机 Android SDK 路径）
+# local.properties:
+#   sdk.dir=<your Android SDK path>
 
-# 本机 Gradle 9.6.1 已缓存；wrapper 指定的 9.4.1 未缓存，直接用缓存版本更快
-~/.gradle/wrapper/dists/gradle-9.6.1-bin/*/gradle-9.6.1/bin/gradle assembleDebug
-
-# 测试
-.../gradle-9.6.1/bin/gradle testDebugUnitTest
+# 构建与测试都用项目自带的 wrapper（或本机缓存的同版本 Gradle）
+./gradlew assembleDebug
+./gradlew testDebugUnitTest
 ```
 
 - AGP 9.1.0 / Kotlin 2.4.21 / compileSdk 37 / minSdk 35
@@ -329,8 +327,8 @@ sdk.dir=C:/Users/lteyo/AppData/Local/Android/Sdk
 
 ```bash
 cd HyperDrop
-.../gradle-9.6.1/bin/gradle testDebugUnitTest   # 应显示 163 tests, BUILD SUCCESSFUL
-.../gradle-9.6.1/bin/gradle assembleDebug       # 应产出 app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest     # 全绿，BUILD SUCCESSFUL
+./gradlew assembleDebug         # 应产出 app/build/outputs/apk/debug/app-debug.apk
 ```
 
 然后确认这三件事与文档一致：

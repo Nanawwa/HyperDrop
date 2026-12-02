@@ -17,7 +17,7 @@
 
 | 生态 | 协议 | 传输 | 机型 |
 |---|---|---|---|
-| MOONDROP / 水月雨 | Qualcomm GAIA v3 / v4 | RFCOMM (SPP) · BLE GATT | 45 款档案，其中 17 款实机验证 |
+| MOONDROP / 水月雨 | Qualcomm GAIA v3 / v4 | RFCOMM (SPP)；BLE GATT 已实现但未实机验证 | 45 款档案，其中 17 款实机验证 |
 | OPPO / OnePlus / realme | OPOv1 | RFCOMM (SPP) | 按产品线识别，能力由设备回报开放 |
 
 > 未被实机验证的机型只显示保守能力集。协议与机型细节见 [docs/](docs/)。
@@ -26,7 +26,7 @@
 
 **降噪与音质**
 - 降噪模式：关闭 / 通透 / 基础降噪 / 自适应降噪 / 抗风噪，按机型能力显示
-- 5 段参数均衡（PEQ）读写，当前 EDGE 2 已实测
+- 5 段参数均衡（PEQ）读写，当前 EDGE 2 已实测（协议层已接通，界面入口尚未做）
 - LHDC / LC3 / LDAC 编码开关（按机型支持）
 - 增益三档、提示音开关与音量（MOONDROP）
 
@@ -42,8 +42,8 @@
 - 快捷弹窗与独立详情页
 
 **OPPO 专属**
-- 游戏模式（低延迟）、Hi-Res、空间音频、透明度人声增强
-- 双设备连接
+- 降噪、电量、双设备连接已接通（OPOv1）
+- 游戏模式、Hi-Res、空间音频、透明度人声增强：命令表已实现，尚未接入会话与界面
 
 ## 架构
 
@@ -68,7 +68,7 @@
 ```
 
 - 会话按设备档案的 `vendor` 选定编解码器，**不做字节嗅探**
-- 传输层按档案声明顺序尝试，全部失败后回落 SPP
+- 传输层按档案声明顺序尝试，全部失败后回落 SPP；当前所有档案都只声明 SPP，GATT 路径尚未在真机跑过
 - 一次连接只持有一个 `PodTransportLink`，断开即废弃
 
 ## 已验证机型
@@ -154,11 +154,11 @@ echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
 ## 贡献者
 
-- **[C1-000](https://github.com/C1-000)** — 项目作者。64 个提交，全部上游协议逆向、45 款机型档案与模块主体。
+- **[C1-000](https://github.com/C1-000)** — 项目作者。61 个提交：上游协议逆向、45 款机型档案、模块主体。
+- **[Nanawwa](https://github.com/Nanawwa)** — 双协议重构：传输层抽象、OPPO OPOv1 接入、EDGE 2 适配与 PEQ 实现，6 个提交。
 - **[lingbai-rong](https://github.com/lingbai-rong)** — PuddingPods 基础，3 个提交。
-- **[Nanawwa](https://github.com/Nanawwa)** — 双协议重构：传输层抽象、OPPO OPOv1 接入、EDGE 2 适配与 PEQ 实现。4 个提交，约 3000 行。
 
-> GitHub 的贡献者图表按邮箱统计，同一人的多个邮箱会被拆成不同条目。本项目的历史里 C1-000 有 4 个邮箱、Nanawwa 有 3 个，所以图表上的数字看起来比实际人数多。
+历史提交里同一人用过多个邮箱和署名，仓库根的 [.mailmap](.mailmap) 已把它们归并到同一身份，`git shortlog -sne` 和 GitHub 的提交列表都会按人显示。想参与贡献请先读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可证
 
