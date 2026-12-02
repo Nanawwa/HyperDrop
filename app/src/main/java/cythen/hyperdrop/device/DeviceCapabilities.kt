@@ -33,6 +33,11 @@ data class DeviceCapabilities(
     val lc3Supported: Boolean = false,
     val ldacSupported: Boolean = false,
     val dualConnectionSupported: Boolean = false,
+    /**
+     * The model accepts parametric-EQ band reads and writes (the `bluetrum` layout).
+     * Only models with real-device evidence set this; the EQ page stays hidden otherwise.
+     */
+    val peqSupported: Boolean = false,
     /** How the battery card renders. Display-only; the battery query is unchanged. */
     val batteryForm: BatteryForm = BatteryForm.TWS_THREE_WAY,
 ) {

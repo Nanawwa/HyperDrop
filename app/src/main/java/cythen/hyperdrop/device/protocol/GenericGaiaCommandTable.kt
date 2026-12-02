@@ -20,6 +20,12 @@ class GenericGaiaCommandTable(
      * profile supplies that model's verified ids (e.g. Pill passes [1, 2]).
      */
     private val batteryIds: IntArray = intArrayOf(1, 2),
+    /**
+     * Whether this model's firmware speaks the `bluetrum` parametric-EQ layout
+     * ([BluetrumPeqCodec]). Off by default: a model that does not answer a PEQ GET would
+     * otherwise receive commands it cannot parse. EDGE 2 sets it through its profile.
+     */
+    private val peqSupported: Boolean = false,
 ) : GaiaCommandTable {
 
     override val sppUuid: String = GaiaTransport.SPP_UUID
@@ -105,6 +111,19 @@ class GenericGaiaCommandTable(
     override fun setDualConnection(enabled: Boolean): ByteArray =
         byteArrayOf(0x00, 0x1D, 0x28, 0x02, if (enabled) 0x01 else 0x00)
 
+    // ---- Parametric EQ -----------------------------------------------------------
+    // Gated by [peqSupported] so a model whose firmware does not speak the bluetrum layout
+    // never receives a PEQ command. EDGE 2 is the verified case; the generic table is the
+    // right home because the layout is chip-family-wide, not model-specific.
+
+    override fun queryPeq(start: Int, end: Int): ByteArray? =
+        if (!peqSupported) null else byteArrayOf(0x00, 0x1D, 0x0A, 0x05) +
+            BluetrumPeqCodec.encodeRead(start, end)
+
+    override fun setPeq(start: Int, bands: List<PeqBand>, preGainDb: Float): ByteArray? =
+        if (!peqSupported) null else byteArrayOf(0x00, 0x1D, 0x0A, 0x06) +
+            BluetrumPeqCodec.encodeWrite(start, bands, preGainDb)
+
     // ---- Value translation -------------------------------------------------------
 
     override fun gainUiToWire(uiValue: Int): Int? = gainMap.getOrNull(uiValue)
@@ -161,6 +180,14 @@ class GenericGaiaCommandTable(
                     ?: ancSetMap.indexOf(reported).takeIf { it >= 0 }
             }
             if (ui != null) return GaiaReport.AncMode(ui, reported)
+        }
+
+        // Parametric EQ (feature 0x05). The response command word is 0x0B05, i.e.
+        // cmd=0x0B sub=0x05; the band list starts at payload[4] (after vendor + cmdword).
+        // Decoding is delegated so the layout lives in one place and the session only sees
+        // a typed report.
+        if (cmd == 0x0B && sub == BluetrumPeqCodec.CMD_GET && payload.size > 4) {
+            return GaiaReport.Peq(BluetrumPeqCodec.decode(payload.copyOfRange(4, payload.size)))
         }
 
         // Battery: 00 1D 1B 01 [id, level]...

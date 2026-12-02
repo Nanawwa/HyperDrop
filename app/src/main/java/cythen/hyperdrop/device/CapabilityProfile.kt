@@ -52,6 +52,8 @@ data class CapabilityProfile(
     val lc3Supported: Boolean = false,
     val ldacSupported: Boolean = false,
     val dualConnectionSupported: Boolean = false,
+    /** The model accepts parametric-EQ band reads and writes (`bluetrum` layout). */
+    val peqSupported: Boolean = false,
     val batteryForm: BatteryForm = BatteryForm.TWS_THREE_WAY,
 ) {
     /** Materialise the runtime capability view from this declaration. */
@@ -71,6 +73,7 @@ data class CapabilityProfile(
         lc3Supported = lc3Supported,
         ldacSupported = ldacSupported,
         dualConnectionSupported = dualConnectionSupported,
+        peqSupported = peqSupported,
         batteryForm = batteryForm,
     )
 

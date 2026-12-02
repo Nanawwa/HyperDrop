@@ -39,6 +39,15 @@ sealed interface GaiaReport {
     data class DualConnection(val enabled: Boolean) : GaiaReport
 
     /**
+     * Parametric-EQ band list (feature 0x05, music processing).
+     *
+     * Only Bluetrum-family models answer this today; the payload layout is the `bluetrum`
+     * one described in [BluetrumPeqCodec]. A model that answers with something else yields
+     * [PeqReport.Unsupported], which the session treats as "no PEQ", not as an error.
+     */
+    data class Peq(val report: PeqReport) : GaiaReport
+
+    /**
      * One page of GET_SUPPORTED_FEATURES, decoded from (featureId, version) byte
      * pairs — NOT from a bitmask. [hasMore] mirrors the device's "more pages" flag;
      * when true the session issues GET_SUPPORTED_FEATURES_NEXT to accumulate the rest.

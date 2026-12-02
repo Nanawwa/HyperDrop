@@ -54,9 +54,10 @@ data class ControlProfile(
             gainMap: IntArray = intArrayOf(0, 1, 2),
             probeOnConnect: Boolean = false,
             batteryIds: IntArray = intArrayOf(1, 2),
+            peqSupported: Boolean = false,
         ) = ControlProfile(
             key,
-            GenericGaiaCommandTable(path, ancSetMap, ancGetMap, gainMap, batteryIds),
+            GenericGaiaCommandTable(path, ancSetMap, ancGetMap, gainMap, batteryIds, peqSupported),
             probeOnConnect,
             path,
             ancSetMap,

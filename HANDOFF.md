@@ -113,6 +113,32 @@ inferred(
 
 依据：Edge2Pods 真机实测（fw 1.2.5），详见 `docs/FUSION_MOONDROP_OPPO.md` §3。
 
+### 4.5 EDGE 2 参数均衡（PEQ）
+
+新增 `device/protocol/BluetrumPeqCodec.kt`，实现 `bluetrum` 布局的 5 段 PEQ 编解码：
+
+```
+[start:u8][end:u8][preGain:s16 BE][band record x N]        N = end - start + 1
+band record (7B): freq:u16  q*4096:u16  filter:u8  gain*60:s16
+```
+
+GAIA feature `0x05`（music processing），GET `0x0A05` / SET `0x0A06`。
+
+链路：`DeviceModels`（`peq = true`）→ `CapabilityProfile.peqSupported` →
+`ControlProfile.generic(peqSupported)` → `GenericGaiaCommandTable.queryPeq/setPeq` →
+`DeviceSession.queryPeq/writePeq` → 广播 `ACTION_PODS_PEQ_CHANGED`。
+
+**两个设计要点，改代码前必读**：
+
+1. **`PeqBand` 以原始定点数为真相**（`qRaw` / `gainRaw`），`q` / `gainDb` 是派生视图。
+   原因：设备存的是 5324/4096 ≈ 1.2998，报告里写"1.3"是显示值；拿 1.3 反算会漂 1 LSB，
+   导致"原样写回"字节不一致。构造请优先用 `qRaw` / `gainRaw`。
+2. **`filter` 默认 0 而非 13**。写入时 13（PARAMETRIC）被接受，但设备读回归一到 0，
+   用 13 做默认会让未改动的写入改变字节。
+
+**固件行为**：SET `0x0A06` **不回任何响应**（不是失败）；写后约 600 ms 内固件忙，
+回读太早会拿到旧值；判生效只能靠回读。
+
 ---
 
 ## 5. 验证状态（哪些能信）
@@ -124,10 +150,12 @@ gradle testDebugUnitTest    # 149 个测试全过
 gradle assembleDebug        # 构建通过，产出 app-debug.apk
 ```
 
-已覆盖：
+已覆盖（163 个测试）：
 - `DeviceCapabilitiesTest` —— 45 款档案、verified 数量（17）、EDGE 2 的 ANC_V2 映射与能力
 - `OppoProtocolTest` —— 帧布局逐字节、分片、重同步、电量/ANC/产品 ID 解析、畸形包
 - `OppoModelsTest` —— OPPO 产品线识别，且不误吞 `Sony XM5` / `Unknown TWS` 之类
+- `BluetrumPeqCodecTest` —— 用真实抓包帧验证 PEQ 解码、预增益符号、写回字节一致、命令字
+- `Edge2PeqWiringTest` —— 档案 → 命令表 → 帧的端到端字节比对，以及"无 PEQ 的机型拒绝发命令"
 
 ### 不能信（没验证）
 
@@ -135,7 +163,9 @@ gradle assembleDebug        # 构建通过，产出 app-debug.apk
 |---|---|
 | GATT 传输 | **零真机验证**，代码路径从未执行过 |
 | OPPO 真机 | **零真机验证**，只在 JVM 上测过编解码 |
-| EDGE 2 增益 / LHDC / PEQ | 未确认，能力保持关闭 |
+| EDGE 2 增益 / LHDC | 未确认，能力保持关闭 |
+| EDGE 2 PEQ | **已实测**（见 §4.5），读写均验证 |
+| PEQ 与 ANC 并存 | 探测包只测了 EQ，未验证同时下发 ANC 与 PEQ 是否互相干扰 |
 | OPPO 机型差异 | 141 款机型表未接入，全部走同一套保守能力 |
 
 ---
@@ -247,7 +277,9 @@ EDGE / EDGE 2 走 BLE GATT。已加更正注记并修正表格。**如果看到�
 |---|---|---|
 | ~~P0~~ | ~~修 §6.1 的双连开关 bug~~ —— **已完成** | — |
 | P0 | 用真机验证 OPPO 耳机：连上、切 ANC、看电量、抓 `RfcommLog` | 需要硬件 |
+| P1 | 验证 PEQ 与 ANC 能否在同一次连接里交替下发（探测包只测了 EQ） | 需要硬件 |
 | P1 | 把 `OppoCommandTable` 里 4 个未接入的命令接进 `DeviceSession` | 半天 |
+| P1 | PEQ 的 UI：目前只有会话层的读写与广播，还没有编辑器界面 | 1 天 |
 | P1 | 接入 OPPO 141 款机型表，用产品 ID 反查能力 | 1–2 天 |
 | P2 | 给 OPPO 设计能力观察机制（对标 GAIA 的 `recordObservedFeatures`） | 2–3 天 |
 | P2 | GATT 真机验证（需要 dual-mode 水月雨机型，如 GA2 / EDGE 1） | 需要硬件 |
@@ -286,6 +318,8 @@ sdk.dir=C:/Users/lteyo/AppData/Local/Android/Sdk
 | 会话主逻辑 | `app/src/main/java/cythen/hyperdrop/pods/DeviceSession.kt`（约 2000 行） |
 | OPPO 协议 | `app/src/main/java/cythen/hyperdrop/pods/oppo/` |
 | 传输层 | `app/src/main/java/cythen/hyperdrop/pods/transport/` |
+| EDGE 2 PEQ 编解码 | `app/src/main/java/cythen/hyperdrop/device/protocol/BluetrumPeqCodec.kt` |
+| PEQ 真机抓包与证据 | 探测包 `EDGE-PROBE-RESULTS.md`（外部交付，未入库） |
 
 ---
 
@@ -295,7 +329,7 @@ sdk.dir=C:/Users/lteyo/AppData/Local/Android/Sdk
 
 ```bash
 cd HyperDrop
-.../gradle-9.6.1/bin/gradle testDebugUnitTest   # 应显示 149 tests, BUILD SUCCESSFUL
+.../gradle-9.6.1/bin/gradle testDebugUnitTest   # 应显示 163 tests, BUILD SUCCESSFUL
 .../gradle-9.6.1/bin/gradle assembleDebug       # 应产出 app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -303,6 +337,7 @@ cd HyperDrop
 
 ```bash
 grep -c "PodVendor.OPPO" app/src/main/java/cythen/hyperdrop/pods/DeviceSession.kt  # 应为 7
+grep -A8 '"edge2"' app/src/main/java/cythen/hyperdrop/device/DeviceModels.kt        # 应见 peq = true
 grep -A6 '"edge2"' app/src/main/java/cythen/hyperdrop/device/DeviceModels.kt       # 应见 ANC_V2 + verified = true
 gh api repos/Nanawwa/HyperDrop --jq '.fork'                                       # 应为 false（不是 fork）
 ```

@@ -133,10 +133,17 @@ object DeviceModels {
         setMap: IntArray,
         getMap: IntArray,
         gainMap: IntArray,
+        peqSupported: Boolean = false,
     ): ControlProfile {
-        val sig = "${path}|${setMap.joinToString(",")}|${getMap.joinToString(",")}|${gainMap.joinToString(",")}"
+        // peqSupported belongs in the signature: two models with the same ANC/gain maps but
+        // different PEQ support must not share one cached table.
+        val sig = "${path}|${setMap.joinToString(",")}|${getMap.joinToString(",")}|" +
+            "${gainMap.joinToString(",")}|peq=$peqSupported"
         return controlCache.getOrPut(sig) {
-            ControlProfile.generic("generic_${controlCache.size}", path, setMap, getMap, gainMap)
+            ControlProfile.generic(
+                "generic_${controlCache.size}", path, setMap, getMap, gainMap,
+                peqSupported = peqSupported,
+            )
         }
     }
 
@@ -152,10 +159,11 @@ object DeviceModels {
         batteryForm: BatteryForm,
         ldac: Boolean = false,
         lc3: Boolean = false,
+        peq: Boolean = false,
     ): CapabilityProfile {
         val sig = listOf(
             modes.joinToString(",") { it.mode.name }, spatial, headTracking, gain, led,
-            promptTone, lhdc, lc3, ldac, dualConnection, batteryForm.name,
+            promptTone, lhdc, lc3, ldac, dualConnection, batteryForm.name, peq,
         ).joinToString("|")
         return capCache.getOrPut(sig) {
             CapabilityProfile(
@@ -175,6 +183,7 @@ object DeviceModels {
                 lc3Supported = lc3,
                 ldacSupported = ldac,
                 dualConnectionSupported = dualConnection,
+                peqSupported = peq,
                 batteryForm = batteryForm,
             )
         }
@@ -248,9 +257,15 @@ object DeviceModels {
         ldac: Boolean = false,
         lc3: Boolean = false,
         verified: Boolean = false,
+        /**
+         * The firmware speaks the `bluetrum` parametric-EQ layout. Only set this with
+         * real-device evidence — a wrong true puts commands on the wire that the model
+         * cannot parse.
+         */
+        peq: Boolean = false,
     ): DeviceProfileSpec {
         val (setMap, getMap) = ancMaps(pairs, getSequential = path == AncPathKind.AUDIO_CURATION)
-        val control = genericControl(path, setMap, getMap, gain ?: gainIdentity)
+        val control = genericControl(path, setMap, getMap, gain ?: gainIdentity, peqSupported = peq)
         // ancModes drives the geometry-only "ANC strength" tab. It must list ONLY the
         // noise-cancellation flavours (like PUDDING's basic/adaptive/wind), never OFF or
         // TRANSPARENCY — those two are controlled by the top three buttons. The full
@@ -266,6 +281,7 @@ object DeviceModels {
             lhdc = lhdc,
             dualConnection = dualConnection,
             batteryForm = batteryForm,
+            peq = peq,
             ldac = ldac,
             lc3 = lc3,
         )
@@ -389,6 +405,11 @@ object DeviceModels {
             path = AncPathKind.ANC_V2,
             promptTone = true,
             dualConnection = true,
+            // 5-band parametric EQ, read AND written on hardware via feature 0x05
+            // (GET 0x0A05 / SET 0x0A06, `bluetrum` payload). Verified end to end: writing
+            // only the pre-gain moved it from -192 to -120 and back, with the band bytes
+            // unchanged, so the write path is not a silent no-op.
+            peq = true,
             batteryForm = BatteryForm.SINGLE_DEVICE,
             verified = true,
         ),

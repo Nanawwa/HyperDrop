@@ -87,6 +87,19 @@ interface GaiaCommandTable {
     fun setLdac(enabled: Boolean): ByteArray? = null
     fun setDualConnection(enabled: Boolean): ByteArray? = null
 
+    // ---- Parametric EQ (feature 0x05, Bluetrum-family models) ----------------------
+
+    /**
+     * GET payload for a band range, or null when the model has no PEQ.
+     *
+     * Only models whose firmware speaks the `bluetrum` layout answer this; everything else
+     * leaves it null and the UI hides the EQ page entirely.
+     */
+    fun queryPeq(start: Int, end: Int): ByteArray? = null
+
+    /** SET payload that applies a band list, or null when unsupported. */
+    fun setPeq(start: Int, bands: List<PeqBand>, preGainDb: Float): ByteArray? = null
+
     // ---- Receive path ------------------------------------------------------------
 
     fun parse(payload: ByteArray): GaiaReport

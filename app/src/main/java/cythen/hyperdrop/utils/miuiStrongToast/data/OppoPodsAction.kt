@@ -47,6 +47,10 @@ object OppoPodsAction {
     // OPOv1 side pushes a feature id instead, so the same UI listens on these.
     const val ACTION_PODS_GAME_MODE_CHANGED = "cythen.hyperdrop.action.pods_game_mode_changed"
     const val ACTION_PODS_HI_RES_CHANGED = "cythen.hyperdrop.action.pods_hi_res_changed"
+    // Parametric EQ: request a read / apply a band list, and the reply carrying the bands.
+    const val ACTION_PEQ_QUERY = "cythen.hyperdrop.action.peq_query"
+    const val ACTION_PEQ_WRITE = "cythen.hyperdrop.action.peq_write"
+    const val ACTION_PODS_PEQ_CHANGED = "cythen.hyperdrop.action.pods_peq_changed"
     const val ACTION_RFCOMM_LOG_CONNECT = "cythen.hyperdrop.action.rfcomm_log_connect"
     const val ACTION_RFCOMM_LOG_DISCONNECT = "cythen.hyperdrop.action.rfcomm_log_disconnect"
     const val ACTION_RFCOMM_LOG_CLEAR = "cythen.hyperdrop.action.rfcomm_log_clear"

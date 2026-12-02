@@ -37,6 +37,8 @@ import cythen.hyperdrop.device.protocol.GaiaTransport
 import cythen.hyperdrop.device.protocol.AncPathKind
 import cythen.hyperdrop.device.protocol.AncPathSelector
 import cythen.hyperdrop.device.protocol.GenericGaiaCommandTable
+import cythen.hyperdrop.device.protocol.PeqBand
+import cythen.hyperdrop.device.protocol.PeqReport
 import cythen.hyperdrop.device.protocol.QtilFeature
 import cythen.hyperdrop.device.protocol.RuntimeAncCommandTable
 import cythen.hyperdrop.pods.gaia.GaiaHandshake
@@ -84,6 +86,11 @@ private const val DEFAULT_GAIN_LEVEL = 1 // medium (UI low/medium/high = 0/1/2)
 // OPPO firmware drops commands that arrive back-to-back; the official client spaces its
 // opening burst out, and so does the OPOv1 sequence below.
 private const val OPPO_COMMAND_SPACING_MS = 60L
+// The highest band index the verified EDGE 2 model exposes (bands 0..4, five in total).
+private const val DEFAULT_PEQ_END = 4
+// The firmware is unresponsive for a moment after a PEQ write; reading back too early
+// returns the pre-write values and looks like the write was rejected.
+private const val PEQ_WRITE_SETTLE_MS = 600L
 
 /** UI/system write actions that must not reach the earbuds while control is yielded. */
 private val YIELD_BLOCKED_ACTIONS = setOf(
@@ -143,6 +150,13 @@ class DeviceSession {
     private var currentSpatialAudioMode: Int = SpatialAudioMode.OFF
     /** -1 = unknown; otherwise one of [EqPreset.ALL]. */
     private var currentEqPreset: Int = -1
+    /**
+     * Last parametric-EQ band list read from the earbud. Null until a read succeeds; the
+     * UI hides the EQ editor while it is null so a model without PEQ never shows an empty
+     * editor it cannot fill.
+     */
+    @Volatile
+    private var lastPeqBands: PeqReport.Bands? = null
     private var currentGainLevel = DEFAULT_GAIN_LEVEL
     private var currentLedEnabled = true
     /** Last voice-config report from the device, used as a safe default when the UI
@@ -360,6 +374,27 @@ class DeviceSession {
         }
     }
 
+    /**
+     * Publishes the latest PEQ band list (or its absence).
+     *
+     * Bands travel as three parallel arrays because [PeqBand] is a pure-JVM type and the
+     * broadcast crosses into another process; the app rebuilds the list on its side.
+     */
+    private fun changeUIPeqState() {
+        val report = lastPeqBands
+        sendAppStatusBroadcast(OppoPodsAction.ACTION_PODS_PEQ_CHANGED) {
+            putExtra("available", report != null)
+            if (report != null) {
+                putExtra("start", report.start)
+                putExtra("end", report.end)
+                putExtra("pre_gain_db", report.preGainDb)
+                putExtra("frequencies", report.bands.map { it.frequencyHz }.toIntArray())
+                putExtra("qs", report.bands.map { it.q }.toFloatArray())
+                putExtra("gains", report.bands.map { it.gainDb }.toFloatArray())
+            }
+        }
+    }
+
     fun handleUIEvent(intent: Intent) {
         if (yielded && YIELD_BLOCKED_ACTIONS.contains(intent.action ?: "")) {
             Log.d(TAG, "dropped UI event while yielded: ${intent.action}")
@@ -475,6 +510,29 @@ class DeviceSession {
             }
             OppoPodsAction.ACTION_DUAL_CONNECTION_SET -> {
                 setDualConnection(intent.getBooleanExtra("enabled", false))
+            }
+            OppoPodsAction.ACTION_PEQ_QUERY -> {
+                queryPeq()
+            }
+            OppoPodsAction.ACTION_PEQ_WRITE -> {
+                // The app sends parallel arrays so the pure-JVM PeqBand type never has to
+                // be Parcelable.
+                val frequencies = intent.getIntArrayExtra("frequencies")
+                val qs = intent.getFloatArrayExtra("qs")
+                val gains = intent.getFloatArrayExtra("gains")
+                val preGain = intent.getFloatExtra("pre_gain_db", 0f)
+                if (frequencies != null && qs != null && gains != null &&
+                    frequencies.size == qs.size && qs.size == gains.size
+                ) {
+                    writePeq(
+                        bands = frequencies.indices.map { index ->
+                            PeqBand(frequencies[index], qs[index], gains[index])
+                        },
+                        preGainDb = preGain,
+                    )
+                } else {
+                    Log.w(TAG, "PEQ write ignored: mismatched arrays")
+                }
             }
             OppoPodsAction.ACTION_CYCLE_ANC -> {
                 cycleAnc()
@@ -1499,6 +1557,21 @@ class DeviceSession {
                     Log.i(TAG, "dual connection: ${report.enabled}")
                 }
             }
+            is GaiaReport.Peq -> {
+                // The response only ever arrives in answer to a read this session issued,
+                // so there is nothing to reconcile — hand the typed report to whoever is
+                // listening and keep the last good copy for the UI.
+                when (val peq = report.report) {
+                    is PeqReport.Bands -> {
+                        lastPeqBands = peq
+                        Log.i(TAG, "PEQ: ${peq.bands.size} bands, preGain=${peq.preGainDb} dB")
+                    }
+                    PeqReport.Unsupported -> {
+                        Log.i(TAG, "PEQ: model answered without a band list; treating as unsupported")
+                    }
+                }
+                changeUIPeqState()
+            }
             is GaiaReport.SupportedFeatures -> {
                 Log.i(TAG, "supported features: ${report.features} hasMore=${report.hasMore}")
                 // The opening sequence pages through the list itself and stores the
@@ -1822,6 +1895,54 @@ class DeviceSession {
     }
 
     fun setEqPreset(presetId: Int) { Log.d(TAG, "OPPO EQ preset protocol removed; ignored=$presetId") }
+
+    // ---- Parametric EQ (Bluetrum-family models) ------------------------------------
+
+    /**
+     * Reads the full band list.
+     *
+     * The range is `0..4`, the only one verified on hardware (EDGE 2, fw 1.2.5). A model
+     * that answers with fewer bands reports its own `start`/`end` and the session adopts
+     * that range on the next read; a model that does not speak this layout answers without
+     * a band list and [PeqReport.Unsupported] hides the editor.
+     */
+    fun queryPeq(start: Int = 0, end: Int = DEFAULT_PEQ_END) {
+        val query = commandTable().queryPeq(start, end) ?: run {
+            Log.d(TAG, "PEQ unsupported for ${deviceName()}; query ignored")
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            sendPacketSafe(frame(query), "PEQ read")
+        }
+    }
+
+    /**
+     * Applies a band list.
+     *
+     * Two firmware behaviours drive the shape of this method:
+     *  - the write command is **never acknowledged**, so an absent reply is success and a
+     *    timeout must not be treated as failure;
+     *  - the firmware is busy for a moment afterwards, so the confirming read-back is
+     *    delayed rather than issued immediately.
+     *
+     * The read-back is the only proof the write landed, so it always follows a write.
+     */
+    fun writePeq(bands: List<PeqBand>, preGainDb: Float, start: Int = 0) {
+        if (bands.isEmpty()) return
+        val packet = commandTable().setPeq(start, bands, preGainDb) ?: run {
+            Log.d(TAG, "PEQ unsupported for ${deviceName()}; write ignored")
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            sendPacketSafe(frame(packet), "PEQ write")
+            delay(PEQ_WRITE_SETTLE_MS)
+            queryPeq(start, start + bands.size - 1)
+        }
+    }
+
+    /** The band list read most recently, if any. */
+    fun peqBands(): PeqReport.Bands? = lastPeqBands
+
 
     fun setGainLevel(level: Int) {
         val packet = commandTable().setGainLevel(level) ?: return
